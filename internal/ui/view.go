@@ -326,7 +326,7 @@ func (m Model) renderDetail(w, bodyH int) string {
 	}
 	sv := m.subs[m.detailSub]
 	wide := w >= 104
-	nameW, typeW, latW := 32, 9, 9
+	nameW, typeW, latW := 32, 10, 9
 	serverW := 26
 	if wide {
 		serverW = 30

@@ -126,6 +126,10 @@ ClashDog/
 ```powershell
 go test ./...
 go vet ./...
+
+# 帧渲染：12 张 UI 快照写入 %TEMP%\cd-frames\（目视检查用）
+$env:CLASHDOG_FRAMES = "1"
+go test ./internal/ui/ -run TestWriteFrames -count=1   # -count=1 必需：go test 缓存不感知 env 门控
 ```
 
 设计细节见 [docs/PLAN.md](docs/PLAN.md)。
