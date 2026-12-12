@@ -15,6 +15,7 @@ import (
 	"clashdog/internal/clashparse"
 	"clashdog/internal/config"
 	"clashdog/internal/latency"
+	"clashdog/internal/router"
 	"clashdog/internal/scheduler"
 	"clashdog/internal/store"
 )
@@ -29,6 +30,7 @@ const (
 	viewConfirmDelete
 	viewProxy
 	viewOnboarding
+	viewLog
 )
 
 // statusKind colors the status line message.
@@ -46,6 +48,7 @@ type tickMsg time.Time
 type resultMsg scheduler.Result
 type latencyResultMsg latency.Result
 type latencyDoneMsg struct{}
+type logTickMsg struct{}
 
 // SubView is the UI-side mirror of one subscription.
 type SubView struct {
@@ -91,10 +94,12 @@ type Model struct {
 
 	// proxy settings
 	proxyIn    textinput.Model
-	intervalIn textinput.Model
 	listenIn   textinput.Model
-	egressIn   textinput.Model
 	proxyFocus int
+	advanced   bool
+
+	// connection log
+	logOff int
 
 	width, height int
 	status        string
@@ -121,20 +126,10 @@ func New(a *app.App) *Model {
 	m.proxyIn.Placeholder = "http://127.0.0.1:7890（留空 = 直连）"
 	m.proxyIn.CharLimit = 256
 
-	m.intervalIn = textinput.New()
-	m.intervalIn.Prompt = "  "
-	m.intervalIn.Placeholder = "6h"
-	m.intervalIn.CharLimit = 16
-
 	m.listenIn = textinput.New()
 	m.listenIn.Prompt = "  "
-	m.listenIn.Placeholder = "127.0.0.1:7890（空 = 关闭）"
+	m.listenIn.Placeholder = "空 = 关闭"
 	m.listenIn.CharLimit = 64
-
-	m.egressIn = textinput.New()
-	m.egressIn.Prompt = "  "
-	m.egressIn.Placeholder = "空 = 首个节点"
-	m.egressIn.CharLimit = 64
 
 	states, _ := a.Store.LoadState()
 	for _, sub := range a.Cfg.Subs {
@@ -209,6 +204,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleLatencyResult(msg)
 	case latencyDoneMsg:
 		return m.handleLatencyDone()
+	case logTickMsg:
+		if m.view == viewLog {
+			return m, logTick()
+		}
+		return m, nil
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
@@ -262,6 +262,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case viewProxy:
 		return m.updateProxy(msg)
+	case viewLog:
+		return m.updateLog(msg)
 	case viewOnboarding:
 		return m.updateOnboarding(msg)
 	case viewForm:
@@ -317,6 +319,10 @@ func (m Model) updateHome(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "s":
 		return m.openProxy()
+	case "m":
+		return m.cycleMode()
+	case "l":
+		return m.openLog()
 	case "?":
 		m.view = viewHelp
 	case "q":
@@ -596,6 +602,10 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	if f.editing {
 		verb = "已更新"
 	}
+	if msg := m.ensureProxyOn(); msg != "" {
+		m.setStatusKind(fmt.Sprintf("%s %s — 正在刷新；代理未能自动开启: %s", verb, name, msg), statusErr)
+		return m, nil
+	}
 	m.setStatusKind(fmt.Sprintf("%s %s — 正在刷新 ...", verb, name), statusOK)
 	return m, nil
 }
@@ -603,6 +613,28 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 func (m *Model) subExists(name string) bool {
 	_, s := m.app.Cfg.FindSub(name)
 	return s != nil
+}
+
+// ensureProxyOn starts the mixed-port server, defaulting the listen address on
+// first import so the app is usable out of the box. It returns an error text
+// when the server could not be started.
+func (m *Model) ensureProxyOn() string {
+	if strings.TrimSpace(m.app.Cfg.Proxyd.Listen) != "" {
+		if err := m.app.StartProxyD(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if len(m.subs) == 0 {
+		return ""
+	}
+	m.app.Cfg.Proxyd.Listen = "127.0.0.1:7890"
+	if err := m.app.StartProxyD(); err != nil {
+		m.app.Cfg.Proxyd.Listen = ""
+		return err.Error() + "（可在 s 面板修改监听地址）"
+	}
+	_ = m.app.SaveConfig()
+	return ""
 }
 
 func (m *Model) upsertSubView(sub config.Subscription, cfgIdx int) int {
@@ -654,104 +686,177 @@ func (m *Model) doDelete() (tea.Model, tea.Cmd) {
 
 // ---------------------------------------------------------------- proxy settings
 
+// proxyRows returns the focusable rows of the simple proxy panel:
+// 0 = on/off switch, 1 = mode, 3 = fetch proxy, 4 = listen (advanced only).
+func (m Model) proxyRows() []int {
+	rows := []int{0, 1}
+	if m.advanced {
+		rows = append(rows, 3, 4)
+	}
+	return rows
+}
+
+func nextProxyRow(rows []int, cur, delta int) int {
+	idx := 0
+	for i, r := range rows {
+		if r == cur {
+			idx = i
+			break
+		}
+	}
+	n := len(rows)
+	return rows[((idx+delta)%n+n)%n]
+}
+
 func (m Model) openProxy() (tea.Model, tea.Cmd) {
 	m.proxyIn.SetValue(m.app.Cfg.Proxy)
-	m.intervalIn.SetValue(m.app.Cfg.Refresh.Interval)
 	m.listenIn.SetValue(m.app.Cfg.Proxyd.Listen)
-	m.egressIn.SetValue(m.app.Cfg.Proxyd.Egress)
+	m.advanced = false
 	m.view = viewProxy
 	return m, m.setProxyFocus(0)
 }
 
-// proxyInputs lists the panel inputs in focus order.
-func (m *Model) proxyInputs() []*textinput.Model {
-	return []*textinput.Model{&m.proxyIn, &m.intervalIn, &m.listenIn, &m.egressIn}
-}
-
 func (m *Model) setProxyFocus(i int) tea.Cmd {
 	var cmd tea.Cmd
-	for j, in := range m.proxyInputs() {
-		if j == i {
-			in.Prompt = "› "
-			cmd = in.Focus()
-		} else {
-			in.Prompt = "  "
-			in.Blur()
-		}
+	if i == 3 {
+		m.proxyIn.Prompt = "› "
+		cmd = m.proxyIn.Focus()
+	} else {
+		m.proxyIn.Prompt = "  "
+		m.proxyIn.Blur()
+	}
+	if i == 4 {
+		m.listenIn.Prompt = "› "
+		cmd = m.listenIn.Focus()
+	} else {
+		m.listenIn.Prompt = "  "
+		m.listenIn.Blur()
 	}
 	m.proxyFocus = i
 	return cmd
 }
 
 func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	rows := m.proxyRows()
 	switch msg.String() {
-	case "tab", "down":
-		return m, m.setProxyFocus((m.proxyFocus + 1) % 4)
-	case "shift+tab", "up":
-		return m, m.setProxyFocus((m.proxyFocus + 3) % 4)
-	case "enter":
-		return m.saveProxyForm()
 	case "esc":
 		m.view = viewHome
 		return m, nil
-	default:
-		var cmd tea.Cmd
-		switch m.proxyFocus {
-		case 0:
-			m.proxyIn, cmd = m.proxyIn.Update(msg)
-		case 1:
-			m.intervalIn, cmd = m.intervalIn.Update(msg)
-		case 2:
-			m.listenIn, cmd = m.listenIn.Update(msg)
-		default:
-			m.egressIn, cmd = m.egressIn.Update(msg)
+	case "tab", "down":
+		return m, m.setProxyFocus(nextProxyRow(rows, m.proxyFocus, +1))
+	case "shift+tab", "up":
+		return m, m.setProxyFocus(nextProxyRow(rows, m.proxyFocus, -1))
+	case "a":
+		if m.proxyFocus == 0 || m.proxyFocus == 1 {
+			m.advanced = !m.advanced
+			return m, nil
 		}
-		return m, cmd
 	}
+	switch m.proxyFocus {
+	case 0: // on/off switch
+		if s := msg.String(); s == "enter" || s == " " {
+			return m.toggleProxy()
+		}
+	case 1: // mode
+		if s := msg.String(); s == "enter" || s == " " || s == "left" || s == "right" {
+			return m.cycleMode()
+		}
+	default: // text rows
+		if msg.String() == "enter" {
+			return m.saveProxyForm()
+		}
+	}
+	var cmd tea.Cmd
+	switch m.proxyFocus {
+	case 3:
+		m.proxyIn, cmd = m.proxyIn.Update(msg)
+	case 4:
+		m.listenIn, cmd = m.listenIn.Update(msg)
+	}
+	return m, cmd
 }
 
-// saveProxyForm persists all four panel fields and (re)starts or stops the
-// mixed-port server according to the listen address.
+// toggleProxy flips the switch: on starts the mixed-port server, off stops it
+// and clears the listen address so the choice survives a restart.
+func (m Model) toggleProxy() (tea.Model, tea.Cmd) {
+	if m.app.ProxyStatus().Running {
+		m.app.StopProxyD()
+		m.app.Cfg.Proxyd.Listen = ""
+		m.listenIn.SetValue("")
+		_ = m.app.SaveConfig()
+		m.setStatusKind("代理服务已关闭", statusOK)
+		return m, nil
+	}
+	listen := strings.TrimSpace(m.listenIn.Value())
+	if listen == "" {
+		listen = "127.0.0.1:7890"
+		m.listenIn.SetValue(listen)
+	}
+	m.app.Cfg.Proxyd.Listen = listen
+	if err := m.app.StartProxyD(); err != nil {
+		m.setStatusKind("代理服务启动失败: "+err.Error(), statusErr)
+		return m, nil
+	}
+	_ = m.app.SaveConfig()
+	m.setStatusKind("代理服务已开启 "+m.app.ProxyStatus().Listen+"（"+m.app.CurrentMode().String()+"模式）", statusOK)
+	return m, nil
+}
+
+func (m Model) cycleMode() (tea.Model, tea.Cmd) {
+	next := router.ModeDirect
+	switch m.app.CurrentMode() {
+	case router.ModeDirect:
+		next = router.ModeRule
+	case router.ModeRule:
+		next = router.ModeGlobal
+	}
+	m.app.SetMode(next)
+	_ = m.app.SaveConfig()
+	m.setStatusKind("模式："+next.String(), statusOK)
+	return m, nil
+}
+
+// saveProxyForm persists the text rows and (re)starts or stops the server.
 func (m Model) saveProxyForm() (tea.Model, tea.Cmd) {
-	p := strings.TrimSpace(m.proxyIn.Value())
-	if err := m.app.SetProxy(p); err != nil {
+	if err := m.app.SetProxy(strings.TrimSpace(m.proxyIn.Value())); err != nil {
 		m.setStatusKind("代理错误: "+err.Error(), statusErr)
 		return m, nil
 	}
-	if iv := strings.TrimSpace(m.intervalIn.Value()); iv != "" {
-		if _, err := config.ParseDuration(iv); err == nil {
-			m.app.Cfg.Refresh.Interval = iv
-		}
-	}
 	listen := strings.TrimSpace(m.listenIn.Value())
-	egress := strings.TrimSpace(m.egressIn.Value())
 	m.app.Cfg.Proxyd.Listen = listen
-	m.app.SetEgress(egress)
 	_ = m.app.SaveConfig()
-	m.app.SyncSubs()
-
 	if listen != "" {
 		if err := m.app.StartProxyD(); err != nil {
 			m.setStatusKind("代理服务启动失败: "+err.Error(), statusErr)
 			m.view = viewHome
 			return m, nil
 		}
+		m.setStatusKind("设置已保存（代理服务 "+m.app.ProxyStatus().Listen+"）", statusOK)
 	} else {
 		m.app.StopProxyD()
+		m.setStatusKind("设置已保存（代理服务关闭）", statusOK)
 	}
 	m.view = viewHome
-	if st := m.app.ProxyStatus(); st.Running {
-		eg := st.Egress
-		if eg == "" {
-			eg = "首个节点"
-		}
-		m.setStatusKind(fmt.Sprintf("设置已保存（代理服务 %s → %s）", st.Listen, eg), statusOK)
-	} else {
-		label := "直连"
-		if m.app.Cfg.Proxy != "" {
-			label = m.app.Cfg.Proxy
-		}
-		m.setStatusKind("设置已保存（抓取代理: "+label+"，代理服务关闭）", statusOK)
+	return m, nil
+}
+
+// ---------------------------------------------------------------- connection log
+
+func (m Model) openLog() (tea.Model, tea.Cmd) {
+	m.view = viewLog
+	m.logOff = 0
+	return m, logTick()
+}
+
+func logTick() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return logTickMsg{} })
+}
+
+func (m Model) updateLog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "l":
+		m.view = viewHome
+		return m, nil
 	}
 	return m, nil
 }

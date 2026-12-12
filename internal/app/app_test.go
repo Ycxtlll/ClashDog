@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"clashdog/internal/config"
+	"clashdog/internal/router"
 )
 
 const subYAML = `port: 7890
@@ -101,5 +104,66 @@ func TestSetProxyRebuilds(t *testing.T) {
 	}
 	if err := a.SetProxy("bogus://x"); err == nil {
 		t.Error("bad scheme should fail")
+	}
+}
+
+func TestDialTargetModesAndConnLog(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Save(path, &config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(path, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	a.SetMode(router.ModeDirect)
+	conn, err := a.dialTarget(context.Background(), ln.Addr().String())
+	if err != nil {
+		t.Fatalf("direct dial: %v", err)
+	}
+	conn.Close()
+
+	entries := a.RecentConns(10)
+	if len(entries) != 1 || entries[0].Verdict != router.VerdictDirect || entries[0].Target != ln.Addr().String() {
+		t.Fatalf("entries = %+v", entries)
+	}
+
+	a.SetMode(router.ModeRule)
+	a.rulesMu.Lock()
+	a.rules = router.ParseRules([]string{"MATCH,REJECT"})
+	a.rulesMu.Unlock()
+	if _, err := a.dialTarget(context.Background(), "example.com:443"); !errors.Is(err, router.ErrRejected) {
+		t.Fatalf("reject dial err = %v", err)
+	}
+	entries = a.RecentConns(10)
+	if len(entries) != 2 || entries[1].Verdict != router.VerdictReject {
+		t.Fatalf("entries = %+v", entries)
+	}
+
+	// global mode with no cached egress: the dial fails and is logged.
+	a.SetMode(router.ModeGlobal)
+	if _, err := a.dialTarget(context.Background(), "example.com:443"); err == nil {
+		t.Fatal("global mode without egress should fail")
+	}
+	entries = a.RecentConns(10)
+	if len(entries) != 3 || entries[2].Err == "" {
+		t.Fatalf("egress error not logged: %+v", entries)
 	}
 }

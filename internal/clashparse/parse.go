@@ -75,9 +75,10 @@ func (q Quota) ExpireTime() time.Time {
 
 // Profile is a parsed subscription.
 type Profile struct {
-	Proxies []Proxy `yaml:"proxies"`
-	Groups  []Group `yaml:"groups,omitempty"`
-	Quota   Quota   `yaml:"quota,omitempty"`
+	Proxies []Proxy  `yaml:"proxies"`
+	Groups  []Group  `yaml:"groups,omitempty"`
+	Rules   []string `yaml:"rules,omitempty"`
+	Quota   Quota    `yaml:"quota,omitempty"`
 }
 
 // Parse detects the subscription format and parses it.
@@ -171,6 +172,13 @@ func tryYAML(b []byte) (*Profile, bool) {
 				}
 			}
 			p.Groups = append(p.Groups, g)
+		}
+	}
+	if rl, ok := raw["rules"].([]any); ok {
+		for _, x := range rl {
+			if s := str(x); s != "" {
+				p.Rules = append(p.Rules, s)
+			}
 		}
 	}
 	if len(p.Proxies) == 0 {

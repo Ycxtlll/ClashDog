@@ -14,6 +14,7 @@ import (
 	"clashdog/internal/clashparse"
 	"clashdog/internal/config"
 	"clashdog/internal/proxyd"
+	"clashdog/internal/router"
 	"clashdog/internal/scheduler"
 	"clashdog/internal/store"
 	"clashdog/internal/subfetch"
@@ -32,6 +33,12 @@ type App struct {
 	proxyMu  sync.Mutex
 	proxySrv *proxyd.Server
 	proxyErr string
+
+	rulesMu sync.Mutex
+	rules   []router.Rule
+
+	connMu sync.Mutex
+	conns  []ConnEntry
 }
 
 // New loads config and builds the app.
@@ -95,6 +102,7 @@ func (a *App) RefreshSub(ctx context.Context, name string) (*clashparse.Profile,
 	}
 	_ = a.Store.SaveProfile(name, prof)
 	a.persistState(name, st)
+	a.refreshRules()
 	return prof, st, nil
 }
 
@@ -119,6 +127,41 @@ func (a *App) SetProxy(p string) error {
 	return a.rebuildFetcher()
 }
 
+// ConnEntry is one proxied-connection record for the TUI log view.
+type ConnEntry struct {
+	At      time.Time
+	Target  string
+	Verdict router.Verdict
+	Err     string
+}
+
+const maxConnLog = 200
+
+func (a *App) logConn(target string, verdict router.Verdict, err error) {
+	e := ConnEntry{At: time.Now(), Target: target, Verdict: verdict}
+	if err != nil {
+		e.Err = err.Error()
+	}
+	a.connMu.Lock()
+	defer a.connMu.Unlock()
+	a.conns = append(a.conns, e)
+	if len(a.conns) > maxConnLog {
+		a.conns = append([]ConnEntry(nil), a.conns[len(a.conns)-maxConnLog:]...)
+	}
+}
+
+// RecentConns returns up to n most recent connection records (newest last).
+func (a *App) RecentConns(n int) []ConnEntry {
+	a.connMu.Lock()
+	defer a.connMu.Unlock()
+	if n <= 0 || n > len(a.conns) {
+		n = len(a.conns)
+	}
+	out := make([]ConnEntry, n)
+	copy(out, a.conns[len(a.conns)-n:])
+	return out
+}
+
 // ProxyStatus is the TUI-facing view of the mixed-port server.
 type ProxyStatus struct {
 	Running bool
@@ -133,6 +176,7 @@ type ProxyStatus struct {
 func (a *App) StartProxyD() error {
 	a.proxyMu.Lock()
 	defer a.proxyMu.Unlock()
+	a.refreshRules()
 	return a.startProxyLocked()
 }
 
@@ -146,13 +190,7 @@ func (a *App) startProxyLocked() error {
 		a.proxyErr = ""
 		return errors.New("代理监听未配置（空 = 关闭）")
 	}
-	srv, err := proxyd.New(listen, func(ctx context.Context, target string) (net.Conn, error) {
-		d, err := a.egressDialer()
-		if err != nil {
-			return nil, err
-		}
-		return d.DialContext(ctx, target)
-	})
+	srv, err := proxyd.New(listen, a.dialTarget)
 	if err != nil {
 		a.proxyErr = err.Error()
 		return err
@@ -161,6 +199,70 @@ func (a *App) startProxyLocked() error {
 	a.proxyErr = ""
 	go func() { _ = srv.Serve() }()
 	return nil
+}
+
+// dialTarget is the proxyd dial hook: routes by mode + rules, then logs the
+// connection so the TUI can show it.
+func (a *App) dialTarget(ctx context.Context, target string) (net.Conn, error) {
+	mode := a.CurrentMode()
+	a.rulesMu.Lock()
+	rules := a.rules
+	a.rulesMu.Unlock()
+	verdict := router.New(mode, rules, nil).Decide(target)
+	if verdict == router.VerdictReject {
+		a.logConn(target, verdict, router.ErrRejected)
+		return nil, router.ErrRejected
+	}
+	var egress tunnel.Dialer
+	if verdict == router.VerdictProxy {
+		d, err := a.egressDialer()
+		if err != nil {
+			a.logConn(target, verdict, err)
+			return nil, err
+		}
+		egress = d
+	}
+	r := router.New(mode, rules, egress)
+	conn, _, err := r.DialContext(ctx, target)
+	a.logConn(target, verdict, err)
+	return conn, err
+}
+
+// CurrentMode returns the configured proxyd mode.
+func (a *App) CurrentMode() router.Mode { return router.ParseMode(a.Cfg.Proxyd.Mode) }
+
+// SetMode switches direct/rule/global; it applies on the next dial.
+func (a *App) SetMode(m router.Mode) { a.Cfg.Proxyd.Mode = m.Token() }
+
+// refreshRules reloads the rule list from the subscription that provides the
+// egress node (or the first cached profile when no egress is pinned).
+func (a *App) refreshRules() {
+	name := strings.TrimSpace(a.Cfg.Proxyd.Egress)
+	var raw []string
+	for _, sub := range a.Cfg.Subs {
+		prof, ok := a.Store.LoadProfile(sub.Name)
+		if !ok || prof == nil {
+			continue
+		}
+		if name == "" {
+			raw = prof.Rules
+			break
+		}
+		found := false
+		for _, p := range prof.Proxies {
+			if p.Name == name {
+				found = true
+				break
+			}
+		}
+		if found {
+			raw = prof.Rules
+			break
+		}
+	}
+	a.rulesMu.Lock()
+	a.rules = router.ParseRules(raw)
+	a.rulesMu.Unlock()
 }
 
 // StopProxyD stops the mixed-port server.
@@ -203,7 +305,10 @@ func (a *App) ResolveEgress() (clashparse.Proxy, error) {
 }
 
 // SetEgress switches the egress node; it applies on the next dial.
-func (a *App) SetEgress(name string) { a.Cfg.Proxyd.Egress = strings.TrimSpace(name) }
+func (a *App) SetEgress(name string) {
+	a.Cfg.Proxyd.Egress = strings.TrimSpace(name)
+	a.refreshRules()
+}
 
 // ProxyStatus reports the running state for the TUI.
 func (a *App) ProxyStatus() ProxyStatus {

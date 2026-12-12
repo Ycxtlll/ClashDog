@@ -65,6 +65,7 @@ type Refresh struct {
 type Proxyd struct {
 	Listen string `yaml:"listen,omitempty"`
 	Egress string `yaml:"egress,omitempty"`
+	Mode   string `yaml:"mode,omitempty"` // direct | rule | global (空 = global)
 }
 
 // Config is the whole config.yaml document.
@@ -146,6 +147,12 @@ func (c *Config) Normalize() {
 	c.Proxy = strings.TrimSpace(c.Proxy)
 	c.Proxyd.Listen = strings.TrimSpace(c.Proxyd.Listen)
 	c.Proxyd.Egress = strings.TrimSpace(c.Proxyd.Egress)
+	c.Proxyd.Mode = strings.ToLower(strings.TrimSpace(c.Proxyd.Mode))
+	switch c.Proxyd.Mode {
+	case "direct", "rule", "global":
+	default:
+		c.Proxyd.Mode = "global"
+	}
 	if strings.TrimSpace(c.Refresh.Interval) == "" {
 		c.Refresh.Interval = DefaultInterval.String()
 	}

@@ -13,6 +13,7 @@ import (
 	"clashdog/internal/app"
 	"clashdog/internal/clashparse"
 	"clashdog/internal/config"
+	"clashdog/internal/router"
 	"clashdog/internal/store"
 )
 
@@ -137,7 +138,17 @@ func TestConfirmView(t *testing.T) {
 func TestProxyView(t *testing.T) {
 	m := newTestModel(t)
 	m.view = viewProxy
-	assertContains(t, m.View(), "代理设置", "抓取代理", "默认间隔", "代理监听", "出口节点", "留空 = 直连", "留空 = 关闭")
+	assertContains(t, m.View(), "代理设置", "代理服务", "○ 关闭", "模式", "直连", "规则", "全局", "出口节点", "默认 127.0.0.1:7890", "按 a 打开高级设置")
+
+	// advanced rows appear only after pressing a
+	mm := *m
+	ret, _ := mm.handleKey(keyRune('a'))
+	mm = ret.(Model)
+	if !mm.advanced {
+		t.Fatal("advanced not toggled")
+	}
+	assertContains(t, mm.View(), "抓取代理", "监听地址")
+	_ = mm
 }
 
 func TestFormView(t *testing.T) {
@@ -444,20 +455,29 @@ func TestProxyPanelCyclesAndStarts(t *testing.T) {
 	if mm.view != viewProxy || mm.proxyFocus != 0 {
 		t.Fatalf("view=%v focus=%d", mm.view, mm.proxyFocus)
 	}
-	for i := 0; i < 3; i++ {
+	// focus order without advanced rows: switch(0) ↔ mode(1)
+	for _, w := range []int{1, 0} {
 		ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyTab})
 		mm = ret.(Model)
+		if mm.proxyFocus != w {
+			t.Fatalf("tab: focus = %d, want %d", mm.proxyFocus, w)
+		}
 	}
-	if mm.proxyFocus != 3 {
-		t.Fatalf("focus = %d, want 3", mm.proxyFocus)
-	}
-	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	// advanced rows join the cycle after pressing a
+	ret, _ = mm.handleKey(keyRune('a'))
 	mm = ret.(Model)
-	if mm.proxyFocus != 0 { // wraps around
-		t.Fatalf("focus = %d, want 0 (wrap)", mm.proxyFocus)
+	for i, w := range []int{1, 3, 4, 0} {
+		ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+		mm = ret.(Model)
+		if mm.proxyFocus != w {
+			t.Fatalf("tab %d: focus = %d, want %d", i, mm.proxyFocus, w)
+		}
 	}
+	// switch off (no server running yet) does nothing harmful; switch on uses
+	// an explicit ephemeral listen to avoid port clashes with real instances.
 	mm.listenIn.SetValue("127.0.0.1:0")
-	mm.egressIn.SetValue("TKY 02")
+	mm.proxyFocus = 4
+	mm.app.SetEgress("TKY 02")
 	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
 	mm = ret.(Model)
 	if mm.view != viewHome {
@@ -475,4 +495,58 @@ func TestProxyPanelCyclesAndStarts(t *testing.T) {
 		t.Fatalf("egress = %q, want TKY 02", ps.Egress)
 	}
 	assertContains(t, mm.View(), "⇄", "→TKY 02")
+
+	// the switch flips the server off and clears the persisted listen address.
+	ret, _ = mm.openProxy()
+	mm = ret.(Model)
+	mm.proxyFocus = 0
+	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeySpace})
+	mm = ret.(Model)
+	if mm.app.ProxyStatus().Running {
+		t.Fatal("switch should stop the proxy")
+	}
+	if mm.app.Cfg.Proxyd.Listen != "" {
+		t.Fatalf("listen = %q, want cleared", mm.app.Cfg.Proxyd.Listen)
+	}
+}
+
+func TestModeCycle(t *testing.T) {
+	m := newTestModel(t)
+	if m.app.CurrentMode() != router.ModeGlobal {
+		t.Fatalf("default mode = %v", m.app.CurrentMode())
+	}
+	mm := *m
+	ret, _ := mm.handleKey(keyRune('m'))
+	mm = ret.(Model)
+	if mm.app.CurrentMode() != router.ModeDirect {
+		t.Fatalf("after m: mode = %v", mm.app.CurrentMode())
+	}
+	assertContains(t, mm.View(), "模式：直连")
+	ret, _ = mm.handleKey(keyRune('m'))
+	mm = ret.(Model)
+	if mm.app.CurrentMode() != router.ModeRule {
+		t.Fatalf("second m: mode = %v", mm.app.CurrentMode())
+	}
+	cfg, err := config.Load(mm.app.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Proxyd.Mode != "rule" {
+		t.Fatalf("persisted mode = %q", cfg.Proxyd.Mode)
+	}
+}
+
+func TestLogViewEmptyAndEntries(t *testing.T) {
+	m := newTestModel(t)
+	ret, _ := m.handleKey(keyRune('l'))
+	mm := ret.(Model)
+	if mm.view != viewLog {
+		t.Fatalf("view = %v, want viewLog", mm.view)
+	}
+	assertContains(t, mm.View(), "连接日志", "还没有连接记录")
+	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
+	mm = ret.(Model)
+	if mm.view != viewHome {
+		t.Fatalf("esc: view = %v", mm.view)
+	}
 }

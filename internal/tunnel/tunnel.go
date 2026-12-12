@@ -33,6 +33,10 @@ func New(p clashparse.Proxy) (Dialer, error) {
 		return newTrojanDialer(p)
 	case "vless":
 		return newVLessDialer(p)
+	case "socks5":
+		return newSocks5Dialer(p)
+	case "http", "https":
+		return newHTTPDialer(p)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupported, p.Type)
 	}

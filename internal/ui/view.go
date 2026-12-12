@@ -5,10 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 
+	"clashdog/internal/app"
 	"clashdog/internal/clashparse"
+	"clashdog/internal/router"
 )
 
 // View renders the whole screen:
@@ -56,6 +57,8 @@ func (m Model) renderBody(w, bodyH int) string {
 		s = m.renderDetail(w, bodyH)
 	case viewOnboarding:
 		s = m.renderOnboarding(w, bodyH)
+	case viewLog:
+		s = m.renderLog(w, bodyH)
 	default:
 		s = m.renderHome(w, bodyH)
 	}
@@ -496,8 +499,9 @@ func (m Model) renderOnboarding(w, bodyH int) string {
 		"",
 		"按 " + boldStyle.Render("a") + " 添加第一个订阅地址。",
 		"",
-		dimStyle.Render("支持 Clash YAML / base64 / 节点链接格式；"),
-		dimStyle.Render("导入后可随时改名、调整间隔或删除。"),
+		dimStyle.Render("导入后自动开启本地代理 127.0.0.1:7890（SOCKS5 + HTTP），"),
+		dimStyle.Render("默认全局模式走第一个节点，无需任何额外配置。"),
+		dimStyle.Render("支持 Clash YAML / base64 / 节点链接格式。"),
 	}
 	box := boxStyle.Render(strings.Join(lines, "\n"))
 	ol := strings.Split(box, "\n")
@@ -518,14 +522,57 @@ func (m Model) renderOnboarding(w, bodyH int) string {
 	return strings.Join(out, "\n")
 }
 
+// ---------------------------------------------------------------- connection log
+
+// renderLog lists the most recent routed connections, newest first.
+func (m Model) renderLog(w, bodyH int) string {
+	entries := m.app.RecentConns(200)
+	head := " " + boldStyle.Render("连接日志") + "  " +
+		dimStyle.Render(fmt.Sprintf("%d 条 · 每秒刷新 · Esc 返回", len(entries)))
+	lines := []string{head, ""}
+	rows := bodyH - 2
+	if rows < 1 {
+		rows = 1
+	}
+	if len(entries) == 0 {
+		lines = append(lines, "  "+dimStyle.Render("还没有连接记录——打开代理服务后访问任意网站即可看到。"))
+	}
+	for i := len(entries) - 1; i >= 0 && len(lines) < 2+rows; i-- {
+		e := entries[i]
+		ts := dimStyle.Render(e.At.Format("15:04:05"))
+		var v string
+		switch e.Verdict {
+		case router.VerdictDirect:
+			v = dimStyle.Render("直连")
+		case router.VerdictReject:
+			v = redStyle.Render("拒绝")
+		default:
+			v = cyanStyle.Render("代理")
+		}
+		errPart := ""
+		if e.Err != "" {
+			errPart = "  " + redStyle.Render(truncate(e.Err, w/2))
+		}
+		target := truncate(e.Target, w-36)
+		lines = append(lines, "  "+ts+"  "+v+"  "+target+errPart)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // ---------------------------------------------------------------- status bar
 
+// renderStatus renders the status line:
+//
+//	left:  last status message (coloured by kind)
+//	right: ⛁ fetch proxy · ⇄ listen [mode] → egress · config path
 func (m Model) renderStatus(w int) string {
 	msg := m.status
 	if msg == "" {
 		switch m.view {
 		case viewOnboarding:
 			msg = "按 a 添加第一个订阅地址"
+		case viewLog:
+			msg = "最近的连接记录"
 		default:
 			msg = "就绪"
 		}
@@ -548,7 +595,8 @@ func (m Model) renderStatus(w int) string {
 			eg = "首个"
 		}
 		right += dimStyle.Render(" ⇄ ") + cyanStyle.Render(truncate(ps.Listen, 21)) +
-			dimStyle.Render("→"+truncate(eg, 18))
+			dimStyle.Render("→"+truncate(eg, 18)) +
+			dimStyle.Render(" ["+m.app.CurrentMode().String()+"]")
 	} else if ps.Err != "" && m.app.Cfg.Proxyd.Listen != "" {
 		right += redStyle.Render(" ⇄ 错误")
 	}
@@ -584,8 +632,12 @@ func (m Model) renderActionBar(w int) string {
 		chips = []chip{{"y", "删除"}, {"n / Esc", "取消"}}
 	case viewHelp:
 		chips = []chip{{"任意键", "关闭"}}
-	case viewForm, viewProxy:
+	case viewLog:
+		chips = []chip{{"Esc", "返回"}}
+	case viewForm:
 		chips = []chip{{"Tab", "切换"}, {"Enter", "保存"}, {"Esc", "取消"}}
+	case viewProxy:
+		chips = []chip{{"Tab", "切换"}, {"Enter", "开关/保存"}, {"Esc", "关闭"}}
 	default:
 		chips = []chip{
 			{"↑↓", "选择"}, {"Enter", "节点"}, {"r", "刷新"}, {"R", "全部"},
@@ -623,7 +675,9 @@ func (m Model) renderHelp() string {
 		helpRow("Enter", "打开节点详情"),
 		helpRow("r / R", "刷新当前 / 全部"),
 		helpRow("a / e / d", "添加 / 编辑 / 删除订阅"),
-		helpRow("s", "代理与默认间隔"),
+		helpRow("s", "代理开关与模式"),
+		helpRow("m", "模式：直连 → 规则 → 全局"),
+		helpRow("l", "连接日志"),
 		helpRow("?", "本帮助"),
 		helpRow("q", "退出"),
 		"",
@@ -636,9 +690,9 @@ func (m Model) renderHelp() string {
 		helpRow("esc", "返回"),
 		"",
 		boldStyle.Render("代理设置"),
-		helpRow("Tab", "切换字段"),
-		helpRow("Enter", "保存并应用"),
-		helpRow("Esc", "取消"),
+		helpRow("Tab/↑↓", "切换行"),
+		helpRow("Enter", "开关 / 切换模式 / 应用"),
+		helpRow("Esc", "关闭"),
 		"",
 		boldStyle.Render("表单"),
 		helpRow("Tab", "切换字段"),
@@ -671,31 +725,71 @@ func (m Model) renderConfirm() string {
 }
 
 func (m Model) renderProxySettings() string {
-	labels := []string{"抓取代理", "默认间隔", "代理监听", "出口节点"}
-	inputs := []*textinput.Model{&m.proxyIn, &m.intervalIn, &m.listenIn, &m.egressIn}
+	ps := m.app.ProxyStatus()
+	mode := m.app.CurrentMode()
+	on := ps.Running
+	switchLabel := greenStyle.Render("● 开启")
+	if !on {
+		switchLabel = dimStyle.Render("○ 关闭")
+	}
+	label := func(row int, text string) string {
+		if m.proxyFocus == row {
+			return cyanStyle.Render(padRight(text, 12))
+		}
+		return dimStyle.Render(padRight(text, 12))
+	}
+
+	// Mode segmented control: the active mode is highlighted.
+	var modeParts []string
+	for _, md := range []router.Mode{router.ModeDirect, router.ModeRule, router.ModeGlobal} {
+		txt := " " + md.String() + " "
+		if md == mode {
+			modeParts = append(modeParts, selStyle.Render(txt))
+		} else {
+			modeParts = append(modeParts, dimStyle.Render(txt))
+		}
+	}
+
+	egress := strings.TrimSpace(ps.Egress)
+	if egress == "" {
+		egress = "首个节点"
+	}
+
 	content := []string{
 		titleStyle.Render("代理设置"),
 		"",
+		label(0, "代理服务") + switchLabel + dimStyle.Render("   Enter 开关"),
+		label(1, "模式") + strings.Join(modeParts, " ") + dimStyle.Render("   Enter/←→ 切换"),
+		label(2, "出口节点") + cyanStyle.Render(egress) + dimStyle.Render("   详情页 Enter 选择"),
 	}
-	for i, in := range inputs {
-		var lbl string
-		if i == m.proxyFocus {
-			in.Prompt = "› "
-			lbl = cyanStyle.Render(padRight(labels[i], 12))
-		} else {
-			in.Prompt = "  "
-			lbl = dimStyle.Render(padRight(labels[i], 12))
-		}
-		content = append(content, lbl+in.View())
+	if m.advanced {
+		content = append(content,
+			label(3, "抓取代理")+m.proxyIn.View(),
+			label(4, "监听地址")+m.listenIn.View(),
+			dimStyle.Render("  监听地址留空 = 关闭；两行按 Enter 生效"),
+		)
+	} else {
+		content = append(content,
+			dimStyle.Render("  默认 127.0.0.1:7890 · 按 a 打开高级设置（监听地址/抓取代理）"),
+		)
 	}
 	content = append(content,
 		"",
-		dimStyle.Render("抓取代理: http://主机:端口 · socks5://… · 留空 = 直连"),
-		dimStyle.Render("代理监听: 对外提供 SOCKS5/HTTP 的端口（留空 = 关闭）"),
-		dimStyle.Render("出口节点: 流量经哪个订阅节点转发（留空 = 首个节点）"),
-		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
+		dimStyle.Render(fmt.Sprintf("  运行状态：%s · 已处理 %d 个连接", statusWord(ps), ps.Conns)),
+		"",
+		dimStyle.Render("  Tab/↑↓ 切换 · Enter 开关或保存 · a 高级 · Esc 关闭"),
 	)
 	return boxStyle.Render(strings.Join(content, "\n"))
+}
+
+func statusWord(ps app.ProxyStatus) string {
+	if ps.Running {
+		return "运行中 " + ps.Listen
+	}
+	if ps.Err != "" {
+		return "错误: " + ps.Err
+	}
+	return "未运行"
 }
 
 func (m Model) renderForm() string {
