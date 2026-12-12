@@ -94,9 +94,6 @@ type Model struct {
 	intervalIn textinput.Model
 	proxyFocus int
 
-	// onboarding
-	onbIn textinput.Model
-
 	width, height int
 	status        string
 	statusK       statusKind
@@ -127,12 +124,6 @@ func New(a *app.App) *Model {
 	m.intervalIn.Placeholder = "6h"
 	m.intervalIn.CharLimit = 16
 
-	m.onbIn = textinput.New()
-	m.onbIn.Prompt = "› "
-	m.onbIn.Placeholder = "https://example.com/sub?token=…"
-	m.onbIn.CharLimit = 512
-	m.onbIn.Width = 56
-
 	states, _ := a.Store.LoadState()
 	for _, sub := range a.Cfg.Subs {
 		sv := &SubView{Sub: sub}
@@ -158,14 +149,9 @@ func New(a *app.App) *Model {
 	return m
 }
 
-// Init starts the clock tick, the scheduler-result listener and (on the
-// first-run screen) focuses the URL input.
+// Init starts the clock tick and the scheduler-result listener.
 func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{tick(), m.waitResult()}
-	if m.view == viewOnboarding {
-		cmds = append(cmds, m.onbIn.Focus())
-	}
-	return tea.Batch(cmds...)
+	return tea.Batch(tick(), m.waitResult())
 }
 
 func tick() tea.Cmd {
@@ -714,39 +700,12 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) updateOnboarding(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "enter":
-		return m.importURL(m.onbIn.Value())
-	case "esc":
+	case "a":
+		return m.openForm(-1)
+	case "enter", "esc", "q":
 		m.view = viewHome
 		return m, nil
 	}
-	var cmd tea.Cmd
-	m.onbIn, cmd = m.onbIn.Update(msg)
-	return m, cmd
-}
-
-// importURL adds a subscription from a bare URL (first-run import flow),
-// deriving a name from the URL host.
-func (m Model) importURL(raw string) (tea.Model, tea.Cmd) {
-	u := strings.TrimSpace(raw)
-	if u == "" {
-		m.setStatusKind("请输入订阅地址", statusErr)
-		return m, nil
-	}
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		m.setStatusKind("地址需以 http:// 或 https:// 开头", statusErr)
-		return m, nil
-	}
-	name := uniqueName(deriveName(u), m.subExists)
-	sub := config.Subscription{Name: name, URL: u}
-	idx := m.app.Cfg.AddOrUpdate(sub)
-	_ = m.app.SaveConfig()
-	m.app.SyncSubs()
-	pos := m.upsertSubView(sub, idx)
-	m.view = viewHome
-	m.cursor = pos
-	m.triggerRefresh(pos)
-	m.setStatusKind("已导入 "+name+" — 正在刷新 ...", statusOK)
 	return m, nil
 }
 

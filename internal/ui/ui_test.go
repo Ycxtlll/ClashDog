@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"clashdog/internal/app"
 	"clashdog/internal/clashparse"
@@ -156,8 +158,14 @@ func TestFormView(t *testing.T) {
 func TestOnboarding(t *testing.T) {
 	m := newEmptyModel(t)
 	v := m.View()
-	assertContains(t, v, "欢迎使用 ClashDog", "订阅地址", "Clash YAML / base64")
-	assertContains(t, v, "Enter", "导入", "跳过") // action bar
+	assertContains(t, v,
+		"欢迎使用 ClashDog", "添加第一个订阅地址", "Clash YAML / base64",
+		"按 a 添加第一个订阅地址", // status line hint
+		"添加订阅", "跳过",    // action bar
+	)
+	if strings.Contains(v, "https://example.com/sub?token") {
+		t.Error("onboarding should no longer show a URL input")
+	}
 }
 
 func TestOnboardingSkip(t *testing.T) {
@@ -170,28 +178,36 @@ func TestOnboardingSkip(t *testing.T) {
 	assertContains(t, m2.View(), "还没有订阅")
 }
 
-func TestImportFlow(t *testing.T) {
+func TestOnboardingAdd(t *testing.T) {
 	m := newEmptyModel(t)
-	m.onbIn.SetValue("https://www.sub.example.com/token?x=1")
-	ret, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	ret, _ := m.handleKey(keyRune('a'))
 	m2, ok := ret.(Model)
 	if !ok {
 		t.Fatalf("handleKey returned %T", ret)
 	}
-	if len(m2.subs) != 1 {
-		t.Fatalf("subs = %d, want 1", len(m2.subs))
+	if m2.view != viewForm {
+		t.Fatalf("view = %v, want form after a", m2.view)
 	}
-	if got := m2.subs[0].Sub.Name; got != "sub.example.com" {
+	m2.form.fields[1].SetValue("https://www.sub.example.com/token?x=1")
+	ret, _ = m2.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m3, ok := ret.(Model)
+	if !ok {
+		t.Fatalf("handleKey returned %T", ret)
+	}
+	if len(m3.subs) != 1 {
+		t.Fatalf("subs = %d, want 1", len(m3.subs))
+	}
+	if got := m3.subs[0].Sub.Name; got != "sub.example.com" {
 		t.Errorf("derived name = %q", got)
 	}
-	if got := m2.subs[0].Sub.URL; got != "https://www.sub.example.com/token?x=1" {
+	if got := m3.subs[0].Sub.URL; got != "https://www.sub.example.com/token?x=1" {
 		t.Errorf("url = %q", got)
 	}
-	if m2.view != viewHome {
-		t.Errorf("view = %v, want home after import", m2.view)
+	if m3.view != viewHome {
+		t.Errorf("view = %v, want home after submit", m3.view)
 	}
 	// persisted to config file
-	reloaded, err := config.Load(m2.app.Path)
+	reloaded, err := config.Load(m3.app.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,19 +216,21 @@ func TestImportFlow(t *testing.T) {
 	}
 }
 
-func TestImportBadURL(t *testing.T) {
+func TestFormBadURL(t *testing.T) {
 	m := newEmptyModel(t)
-	m.onbIn.SetValue("ftp://x.example.com")
-	ret, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	ret, _ := m.handleKey(keyRune('a'))
 	m2 := ret.(Model)
-	if len(m2.subs) != 0 {
+	m2.form.fields[1].SetValue("ftp://x.example.com")
+	ret, _ = m2.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m3 := ret.(Model)
+	if len(m3.subs) != 0 {
 		t.Error("bad URL should not add a sub")
 	}
-	if m2.view != viewOnboarding {
-		t.Error("bad URL should stay on onboarding")
+	if m3.view != viewForm {
+		t.Error("bad URL should stay in the form")
 	}
-	if m2.statusK != statusErr {
-		t.Errorf("statusK = %v, want err", m2.statusK)
+	if m3.statusK != statusErr {
+		t.Errorf("statusK = %v, want err", m3.statusK)
 	}
 }
 
@@ -298,5 +316,96 @@ func TestUniqueName(t *testing.T) {
 	}
 	if uniqueName("", func(string) bool { return false }) != "订阅" {
 		t.Error("empty base should fall back to 订阅")
+	}
+}
+
+// ---------------------------------------------------------------- scrolling
+
+func newManySubsModel(t *testing.T, n int) *Model {
+	t.Helper()
+	subs := make([]config.Subscription, 0, n)
+	for i := 1; i <= n; i++ {
+		subs = append(subs, config.Subscription{
+			Name: fmt.Sprintf("订阅%02d", i),
+			URL:  fmt.Sprintf("http://127.0.0.1:%d/sub", i),
+		})
+	}
+	_, m := newAppModel(t, &config.Config{Subs: subs})
+	return m
+}
+
+func TestHomeScrollFollowsCursor(t *testing.T) {
+	m := newManySubsModel(t, 40)
+	mm := *m
+	for i := 0; i < 39; i++ {
+		ret, _ := mm.handleKey(keyRune('j'))
+		mm = ret.(Model)
+	}
+	if mm.cursor != 39 {
+		t.Fatalf("cursor = %d, want 39", mm.cursor)
+	}
+	v := mm.View()
+	assertContains(t, v, "订阅40", "↑ 16 项")
+	if strings.Contains(v, "订阅10") {
+		t.Error("订阅10 should have scrolled out of view")
+	}
+	if n := strings.Count(v, "\n") + 1; n != 30 {
+		t.Errorf("lines = %d, want 30", n)
+	}
+	// walk back to the top
+	for i := 0; i < 39; i++ {
+		ret, _ := mm.handleKey(keyRune('k'))
+		mm = ret.(Model)
+	}
+	v = mm.View()
+	assertContains(t, v, "订阅01", "↓ 16 项")
+	if strings.Contains(v, "订阅30") {
+		t.Error("订阅30 should be out of view at the top")
+	}
+}
+
+func TestDetailScrollFollowsCursor(t *testing.T) {
+	m := newTestModel(t)
+	proxies := make([]clashparse.Proxy, 0, 30)
+	for i := 1; i <= 30; i++ {
+		proxies = append(proxies, clashparse.Proxy{
+			Name:      fmt.Sprintf("节点%02d", i),
+			Type:      "ss",
+			Server:    fmt.Sprintf("node-%02d.example.com", i),
+			Port:      443,
+			LatencyMs: int64(100 + i),
+			Alive:     true,
+		})
+	}
+	m.subs[0].Profile.Proxies = proxies
+	m.view, m.detailSub, m.detailCur = viewDetail, 0, 0
+	mm := *m
+	for i := 0; i < 29; i++ {
+		ret, _ := mm.handleKey(keyRune('j'))
+		mm = ret.(Model)
+	}
+	if mm.detailCur != 29 {
+		t.Fatalf("detailCur = %d, want 29", mm.detailCur)
+	}
+	v := mm.View()
+	assertContains(t, v, "节点30", "↑ 7 项")
+	if strings.Contains(v, "节点06") {
+		t.Error("节点06 should have scrolled out of view")
+	}
+}
+
+func TestDetailLongServerKeepsLatency(t *testing.T) {
+	m := newTestModel(t)
+	p := &m.subs[0].Profile.Proxies[0]
+	p.Server = "hkg-01.previously-very-long-server-name.example.net"
+	p.LatencyMs = 1234
+	m.view, m.detailSub, m.detailCur = viewDetail, 0, 0
+	v := m.View()
+	// the latency cell must survive a long server name (column overflow fix)
+	assertContains(t, v, "1234 ms")
+	for i, line := range strings.Split(v, "\n") {
+		if lw := lipgloss.Width(line); lw > m.width {
+			t.Errorf("line %d width %d > %d: %q", i+1, lw, m.width, line)
+		}
 	}
 }

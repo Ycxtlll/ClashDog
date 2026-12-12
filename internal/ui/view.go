@@ -52,11 +52,11 @@ func (m Model) renderBody(w, bodyH int) string {
 	var s string
 	switch m.view {
 	case viewDetail:
-		s = m.renderDetail(w)
+		s = m.renderDetail(w, bodyH)
 	case viewOnboarding:
 		s = m.renderOnboarding(w, bodyH)
 	default:
-		s = m.renderHome(w)
+		s = m.renderHome(w, bodyH)
 	}
 	lines := strings.Split(s, "\n")
 	for len(lines) < bodyH {
@@ -66,6 +66,56 @@ func (m Model) renderBody(w, bodyH int) string {
 		lines = lines[:bodyH]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// scrollWindow returns the row window [off, off+rows) of an n-row list that
+// keeps sel visible within body lines, reserving one hint line ("↑ N 项" /
+// "↓ N 项") per direction that has hidden rows. Returns the window offset,
+// the row count and the hidden-row counts above/below (0 = no hint).
+func scrollWindow(sel, n, body int) (off, rows, up, down int) {
+	if body < 1 {
+		body = 1
+	}
+	clampOff := func(r int) int {
+		o := sel - r + 1
+		if o < 0 {
+			o = 0
+		}
+		if mo := n - r; mo > 0 && o > mo {
+			o = mo
+		}
+		return o
+	}
+	rows = body
+	if rows > n {
+		rows = n
+	}
+	if rows < 1 {
+		rows = 1
+	}
+	off = clampOff(rows)
+	for i := 0; i < 5; i++ {
+		reserve := 0
+		if off > 0 {
+			reserve++
+		}
+		if off+rows < n {
+			reserve++
+		}
+		newRows := body - reserve
+		if newRows > n {
+			newRows = n
+		}
+		if newRows < 1 {
+			newRows = 1
+		}
+		newOff := clampOff(newRows)
+		if newRows == rows && newOff == off {
+			break
+		}
+		rows, off = newRows, newOff
+	}
+	return off, rows, off, n - (off + rows)
 }
 
 // ---------------------------------------------------------------- header
@@ -91,11 +141,11 @@ func (m Model) renderHeader(w int) string {
 
 // ---------------------------------------------------------------- home
 
-func (m Model) renderHome(w int) string {
+func (m Model) renderHome(w, bodyH int) string {
 	wide := w >= 104
-	nameW := w - 90
+	nameW := w - 93
 	if !wide {
-		nameW = w - 59
+		nameW = w - 62
 	}
 	if nameW < 10 {
 		nameW = 10
@@ -106,13 +156,21 @@ func (m Model) renderHome(w int) string {
 	var b strings.Builder
 	b.WriteString(homeHeader(wide, nameW))
 	b.WriteString("\n")
-	if len(m.subs) == 0 {
+	n := len(m.subs)
+	if n == 0 {
 		b.WriteString("\n  " + dimStyle.Render("还没有订阅 — 按 ") + boldStyle.Render("a") + dimStyle.Render(" 添加"))
 		return b.String()
 	}
-	for i := range m.subs {
+	off, rows, up, down := scrollWindow(m.cursor, n, bodyH-1)
+	if up > 0 {
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  ↑ %d 项", up)) + "\n")
+	}
+	for i := off; i < off+rows && i < n; i++ {
 		b.WriteString(m.homeRow(i, wide, nameW))
 		b.WriteString("\n")
+	}
+	if down > 0 {
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  ↓ %d 项", down)))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -265,7 +323,7 @@ func (m Model) statusCell(sv *SubView) string {
 
 // ---------------------------------------------------------------- detail
 
-func (m Model) renderDetail(w int) string {
+func (m Model) renderDetail(w, bodyH int) string {
 	if m.detailSub >= len(m.subs) {
 		return ""
 	}
@@ -331,7 +389,12 @@ func (m Model) renderDetail(w int) string {
 	if cur >= len(vis) {
 		cur = len(vis) - 1
 	}
-	for ri, idx := range vis {
+	off, rows, up, down := scrollWindow(cur, len(vis), bodyH-2)
+	if up > 0 {
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  ↑ %d 项", up)) + "\n")
+	}
+	for ri := off; ri < off+rows && ri < len(vis); ri++ {
+		idx := vis[ri]
 		p := sv.Profile.Proxies[idx]
 		sel := ri == cur
 		nameCell := truncate(p.Name, nameW-2)
@@ -341,7 +404,7 @@ func (m Model) renderDetail(w int) string {
 		cells := []string{
 			padRight(nameCell, nameW),
 			dimStyle.Render(padRight(truncate(p.Type, typeW), typeW)),
-			padRight(truncate(p.Server, serverW-1)+fmt.Sprintf(":%d", p.Port), serverW),
+			padRight(truncate(fmt.Sprintf("%s:%d", p.Server, p.Port), serverW), serverW),
 		}
 		if wide {
 			g := groupsOf(sv.Profile, p.Name)
@@ -354,6 +417,9 @@ func (m Model) renderDetail(w int) string {
 		}
 		b.WriteString(row)
 		b.WriteString("\n")
+	}
+	if down > 0 {
+		b.WriteString(dimStyle.Render(fmt.Sprintf("  ↓ %d 项", down)))
 	}
 	if len(vis) == 0 {
 		b.WriteString("  " + dimStyle.Render("没有匹配的节点") + "\n")
@@ -394,13 +460,12 @@ func latCell(p clashparse.Proxy, w int) string {
 func (m Model) renderOnboarding(w, bodyH int) string {
 	lines := []string{
 		"",
-		titleStyle.Render("🐕  欢迎使用 ClashDog"),
+		titleStyle.Render("  🐕  欢迎使用 ClashDog"),
 		"",
-		"  轻量级 Clash 订阅管理器 —— 粘贴机场订阅地址即可导入。",
-		"  自动解析节点列表、流量配额与到期时间，并按间隔定时刷新。",
+		"  轻量级 Clash 订阅管理器 —— 导入机场订阅地址，自动解析",
+		"  节点列表、流量配额与到期时间，并按间隔定时刷新。",
 		"",
-		dimStyle.Render("  订阅地址"),
-		"  " + m.onbIn.View(),
+		"  按 " + boldStyle.Render("a") + " 添加第一个订阅地址。",
 		"",
 		dimStyle.Render("  支持 Clash YAML / base64 / 节点链接格式；"),
 		dimStyle.Render("  导入后可随时改名、调整间隔或删除。"),
@@ -431,7 +496,7 @@ func (m Model) renderStatus(w int) string {
 	if msg == "" {
 		switch m.view {
 		case viewOnboarding:
-			msg = "粘贴订阅地址后按 Enter 导入"
+			msg = "按 a 添加第一个订阅地址"
 		default:
 			msg = "就绪"
 		}
@@ -469,7 +534,7 @@ func (m Model) renderActionBar(w int) string {
 			{"r", "刷新"}, {"e", "编辑"}, {"d", "删除"}, {"esc", "返回"},
 		}
 	case viewOnboarding:
-		chips = []chip{{"Enter", "导入"}, {"Esc", "跳过"}}
+		chips = []chip{{"a", "添加订阅"}, {"Esc", "跳过"}}
 	case viewConfirmDelete:
 		chips = []chip{{"y", "删除"}, {"n / Esc", "取消"}}
 	case viewHelp:
@@ -519,7 +584,7 @@ func (m Model) renderHelp() string {
 		"  Enter           保存        Esc 取消",
 		"",
 		boldStyle.Render("首次启动"),
-		"  粘贴订阅地址 + Enter  直接导入",
+		"  按 a 添加订阅地址",
 		"",
 		dimStyle.Render("（任意键关闭）"),
 	}
