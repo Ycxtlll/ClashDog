@@ -125,6 +125,136 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+// singleExtra parses a one-link body and returns its Extra map.
+func singleExtra(t *testing.T, link string) map[string]any {
+	t.Helper()
+	p, err := Parse([]byte(link))
+	if err != nil || len(p.Proxies) != 1 {
+		t.Fatalf("parse %q: err=%v proxies=%d", link, err, len(p.Proxies))
+	}
+	return p.Proxies[0].Extra
+}
+
+func TestParseSSLinkParams(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	cases := []struct {
+		link string
+		want map[string]any
+	}{
+		// SIP002 with base64 userinfo.
+		{"ss://" + b64("aes-256-gcm:pw") + "@ss1.example.com:8388#A",
+			map[string]any{"cipher": "aes-256-gcm", "password": "pw"}},
+		// Plain userinfo whose password itself contains ':'.
+		{"ss://aes-128-gcm:pa:ss@ss2.example.com:1#B",
+			map[string]any{"cipher": "aes-128-gcm", "password": "pa:ss"}},
+		// Percent-encoded '@' in the password.
+		{"ss://aes-256-gcm:p%40ss@ss3.example.com:2#C",
+			map[string]any{"cipher": "aes-256-gcm", "password": "p@ss"}},
+		// Legacy SIP001: the whole line body is base64.
+		{"ss://" + b64("chacha20-ietf-poly1305:pw@ss4.example.com:8388") + "#D",
+			map[string]any{"cipher": "chacha20-ietf-poly1305", "password": "pw"}},
+		// SIP003 plugin query.
+		{"ss://aes-256-gcm:pw@ss5.example.com:8388?plugin=obfs-local#E",
+			map[string]any{"cipher": "aes-256-gcm", "password": "pw", "plugin": "obfs-local"}},
+		// Scheme alias.
+		{"shadowsocks://" + b64("aes-256-gcm:pw") + "@ss6.example.com:8388#F",
+			map[string]any{"cipher": "aes-256-gcm", "password": "pw"}},
+	}
+	for i, c := range cases {
+		got := singleExtra(t, c.link)
+		for k, want := range c.want {
+			if got == nil || got[k] != want {
+				t.Errorf("case %d: extra[%s] = %v, want %v (full=%v)", i, k, got[k], want, got)
+			}
+		}
+	}
+}
+
+func TestParseTrojanVlessHy2Params(t *testing.T) {
+	trojan := "trojan://pass%40word@tr.example.com:443?sni=real.example.com&allowInsecure=1#TR"
+	got := singleExtra(t, trojan)
+	if got["password"] != "pass@word" || got["sni"] != "real.example.com" || got["skip-cert-verify"] != true {
+		t.Errorf("trojan extra = %v", got)
+	}
+
+	vless := "vless://uuid-1@vl.example.com:2053?encryption=none&security=reality&flow=xtls-rprx-vision&pbk=PK&sid=SID&type=grpc&serviceName=svc&fp=chrome#VL"
+	got = singleExtra(t, vless)
+	if got["uuid"] != "uuid-1" || got["flow"] != "xtls-rprx-vision" ||
+		got["pbk"] != "PK" || got["sid"] != "SID" ||
+		got["network"] != "grpc" || got["service-name"] != "svc" ||
+		got["fingerprint"] != "chrome" {
+		t.Errorf("vless extra = %v", got)
+	}
+	if _, ok := got["encryption"]; ok {
+		t.Errorf("vless encryption=none must be dropped: %v", got)
+	}
+
+	hy2 := "hysteria2://auth%40hy@hy.example.com:8443/insecure?obfs=salamander&obfs-password=op#HY"
+	got = singleExtra(t, hy2)
+	if got["password"] != "auth@hy" || got["obfs"] != "salamander" ||
+		got["obfs-password"] != "op" || got["skip-cert-verify"] != true {
+		t.Errorf("hysteria2 extra = %v", got)
+	}
+}
+
+func TestParseVmessLinkParams(t *testing.T) {
+	vobj := map[string]any{
+		"v": "2", "ps": "VM", "add": "vm.example.com", "port": 443,
+		"id": "u-1", "aid": "2", "net": "ws", "host": "h.example.com",
+		"path": "/p", "tls": "tls", "fp": "chrome",
+	}
+	vj, _ := json.Marshal(vobj)
+	link := "vmess://" + base64.StdEncoding.EncodeToString(vj) + "#VM"
+	got := singleExtra(t, link)
+	if got["uuid"] != "u-1" || got["alterId"] != "2" ||
+		got["network"] != "ws" || got["host"] != "h.example.com" ||
+		got["path"] != "/p" || got["fingerprint"] != "chrome" {
+		t.Errorf("vmess extra = %v", got)
+	}
+}
+
+func TestYAMLKeyAliases(t *testing.T) {
+	body := `proxies:
+  - name: A
+    type: trojan
+    server: a.example.com
+    port: 443
+    password: pw
+    sni: real.example.com
+    client-fingerprint: chrome
+    ws-opts:
+      path: /ws
+      headers:
+        Host: ws.example.com
+    servername: srv.example.com
+  - name: B
+    type: vless
+    server: b.example.com
+    port: 2053
+    uuid: u1
+    servername: b.example.com
+    public-key: pk
+    short-id: sid
+    alter-id: 3
+    grpc-service-name: gs
+`
+	p, err := Parse([]byte(body))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	a, b := p.Proxies[0].Extra, p.Proxies[1].Extra
+	if a["sni"] != "real.example.com" {
+		t.Errorf("native sni must win over servername alias: %v", a)
+	}
+	if a["fingerprint"] != "chrome" || a["path"] != "/ws" || a["host"] != "ws.example.com" {
+		t.Errorf("yaml extra = %v", a)
+	}
+	if b["sni"] != "b.example.com" || b["pbk"] != "pk" || b["sid"] != "sid" ||
+		b["alterId"] != 3 || b["service-name"] != "gs" {
+		t.Errorf("alias extra = %v", b)
+	}
+}
+
 func TestFormatBytes(t *testing.T) {
 	cases := []struct {
 		in   uint64

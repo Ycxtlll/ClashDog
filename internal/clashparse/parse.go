@@ -5,6 +5,10 @@
 //  2. base64-wrapped Clash YAML
 //  3. a newline-separated list of proxy links
 //     (ss:// vmess:// trojan:// vless:// hysteria2:// ...)
+//
+// Both paths normalize node parameters onto one canonical Extra key set
+// (cipher/password/uuid/flow/sni/... — see docs/PROTOCOL.md §5), so
+// internal/tunnel can dial a node without knowing its source format.
 package clashparse
 
 import (
@@ -133,6 +137,17 @@ func tryYAML(b []byte) (*Profile, bool) {
 			switch k {
 			case "name", "type", "server", "port", "tls":
 				continue
+			case "ws-opts", "ws-headers":
+				flattenTransportOpts(extra, v)
+				continue
+			}
+			if ck, ok := extraKeyAlias[k]; ok {
+				if _, exists := extra[ck]; exists {
+					extra[k] = v // canonical name taken; keep the native spelling
+					continue
+				}
+				extra[ck] = v
+				continue
 			}
 			extra[k] = v
 		}
@@ -162,6 +177,45 @@ func tryYAML(b []byte) (*Profile, bool) {
 		return nil, false
 	}
 	return p, true
+}
+
+// extraKeyAlias maps native clash YAML key spellings onto the canonical Extra
+// key set shared with the link parser (docs/PROTOCOL.md §5).
+var extraKeyAlias = map[string]string{
+	"client-fingerprint": "fingerprint",
+	"fp":                 "fingerprint",
+	"servername":         "sni",
+	"serviceName":        "service-name",
+	"grpc-service-name":  "service-name",
+	"ws-path":            "path",
+	"alter-id":           "alterId",
+	"public-key":         "pbk",
+	"short-id":           "sid",
+}
+
+// flattenTransportOpts lifts clash's nested ws-opts / ws-headers maps into the
+// canonical flat keys path/host.
+func flattenTransportOpts(extra map[string]any, v any) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	for k, val := range m {
+		switch strings.ToLower(k) {
+		case "path":
+			setStr(extra, "path", str(val))
+		case "host":
+			setStr(extra, "host", str(val))
+		case "headers":
+			if hm, ok := val.(map[string]any); ok {
+				for hk, hv := range hm {
+					if strings.EqualFold(hk, "host") {
+						setStr(extra, "host", str(hv))
+					}
+				}
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------- base64
@@ -238,6 +292,12 @@ func parseLink(line string) (Proxy, bool) {
 		return Proxy{}, false
 	}
 	scheme := strings.ToLower(line[:idx])
+	switch scheme {
+	case "shadowsocks":
+		scheme = "ss"
+	case "hy2":
+		scheme = "hysteria2"
+	}
 	rest := line[idx+3:]
 
 	frag := ""
@@ -249,7 +309,9 @@ func parseLink(line string) (Proxy, bool) {
 	if u, err := url.PathUnescape(frag); err == nil && u != "" {
 		name = u
 	}
+	query := ""
 	if q := strings.IndexByte(rest, '?'); q >= 0 {
+		query = rest[q+1:]
 		rest = rest[:q]
 	}
 
@@ -274,35 +336,42 @@ func parseLink(line string) (Proxy, bool) {
 			px.TLS = true
 		}
 		extra := map[string]any{}
-		for _, k := range []string{"net", "host", "path", "aid", "cipher", "sni", "alpn"} {
+		if id := str(v["id"]); id != "" {
+			extra["uuid"] = id
+		}
+		if v["aid"] != nil {
+			extra["alterId"] = v["aid"]
+		}
+		for _, k := range []string{"cipher", "scy", "sni", "alpn", "obfs"} {
 			if v[k] != nil {
 				extra[k] = v[k]
 			}
 		}
+		setStr(extra, "network", str(v["net"]))
+		setStr(extra, "host", str(v["host"]))
+		setStr(extra, "path", str(v["path"]))
+		setStr(extra, "fingerprint", str(v["fp"]))
+		setStr(extra, "obfs-password", str(v["obfsParam"]))
 		if len(extra) > 0 {
 			px.Extra = extra
 		}
 		return px, px.Server != ""
 
-	case "ss", "shadowsocks":
-		hostport := rest
+	case "ss":
+		// SIP002: [userinfo]@host:port — userinfo is base64("method:password")
+		// or plain "method:password". SIP001 (legacy): the whole rest is
+		// base64("method:password@host:port").
+		userinfo, hostport := "", rest
 		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
-			hostport = rest[at+1:]
-		} else {
-			dec, err := tryBase64([]byte(rest))
-			if err != nil {
-				return Proxy{}, false
-			}
+			userinfo, hostport = rest[:at], rest[at+1:]
+		} else if dec, err := tryBase64([]byte(rest)); err == nil {
 			hostport = string(dec)
+			if at := strings.LastIndexByte(hostport, '@'); at >= 0 {
+				userinfo, hostport = hostport[:at], hostport[at+1:]
+			}
 		}
-		if q := strings.IndexByte(hostport, '?'); q >= 0 {
-			hostport = hostport[:q]
-		}
-		if q := strings.IndexByte(hostport, '/'); q >= 0 {
-			hostport = hostport[:q]
-		}
-		if at := strings.LastIndexByte(hostport, '@'); at >= 0 {
-			hostport = hostport[at+1:]
+		if i := strings.IndexAny(hostport, "?/"); i >= 0 {
+			hostport = hostport[:i]
 		}
 		h, p, err := net.SplitHostPort(hostport)
 		if err != nil {
@@ -310,10 +379,31 @@ func parseLink(line string) (Proxy, bool) {
 		}
 		port, _ := strconv.Atoi(p)
 		px.Server, px.Port = h, port
+		extra := map[string]any{}
+		if cipher, password, ok := splitSSUserinfo(userinfo); ok {
+			extra["cipher"] = cipher
+			extra["password"] = password
+		}
+		if query != "" {
+			qv, _ := url.ParseQuery(query)
+			if v := qv.Get("plugin"); v != "" {
+				extra["plugin"] = v
+			}
+			if v := qv.Get("plugin-opts"); v != "" {
+				extra["plugin-opts"] = v
+			}
+		}
+		if len(extra) > 0 {
+			px.Extra = extra
+		}
 		return px, px.Server != ""
 
 	default:
-		u, err := url.Parse(scheme + "://" + rest)
+		full := scheme + "://" + rest
+		if query != "" {
+			full += "?" + query
+		}
+		u, err := url.Parse(full)
 		if err != nil || u.Hostname() == "" {
 			return Proxy{}, false
 		}
@@ -324,12 +414,46 @@ func parseLink(line string) (Proxy, bool) {
 		} else {
 			px.Port = defaultPort(scheme)
 		}
+		q := u.Query()
+		extra := map[string]any{}
+		setStr(extra, "sni", q.Get("sni"))
+		setStr(extra, "alpn", q.Get("alpn"))
+		setStr(extra, "fingerprint", firstNonEmpty(q.Get("fp"), q.Get("fingerprint")))
+		setStr(extra, "network", q.Get("type"))
+		setStr(extra, "host", q.Get("host"))
+		setStr(extra, "path", q.Get("path"))
+		setStr(extra, "service-name", firstNonEmpty(q.Get("serviceName"), q.Get("service-name")))
 		switch scheme {
-		case "trojan", "hysteria2", "hy2":
+		case "trojan":
 			px.TLS = true
+			setStr(extra, "password", linkUserinfo(u))
+			setBoolQ(extra, "skip-cert-verify", q, "skip-cert-verify", "allowInsecure")
+		case "vless":
+			if id := u.User.Username(); id != "" {
+				extra["uuid"] = id
+			}
+			setStr(extra, "flow", q.Get("flow"))
+			if enc := q.Get("encryption"); enc != "" && enc != "none" {
+				extra["encryption"] = enc
+			}
+			setStr(extra, "pbk", q.Get("pbk"))
+			setStr(extra, "sid", q.Get("sid"))
+			if sec := q.Get("security"); sec == "tls" || sec == "reality" {
+				px.TLS = true
+			}
+			setBoolQ(extra, "skip-cert-verify", q, "skip-cert-verify", "allowInsecure")
+		case "hysteria2":
+			px.TLS = true
+			setStr(extra, "password", linkUserinfo(u))
+			setStr(extra, "obfs", q.Get("obfs"))
+			setStr(extra, "obfs-password", q.Get("obfs-password"))
+			setBoolQ(extra, "skip-cert-verify", q, "insecure", "skip-cert-verify")
+			if strings.Contains(u.Path, "insecure") {
+				extra["skip-cert-verify"] = true
+			}
 		}
-		if sni := u.Query().Get("sni"); sni != "" {
-			px.Extra = map[string]any{"sni": sni}
+		if len(extra) > 0 {
+			px.Extra = extra
 		}
 		return px, true
 	}
@@ -345,6 +469,75 @@ func defaultPort(scheme string) int {
 		return 80
 	}
 	return 0
+}
+
+func setStr(m map[string]any, key, v string) {
+	if v != "" {
+		m[key] = v
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// setBoolQ records a boolean flag from the first present query key. A bare
+// "?flag" (empty value) counts as true.
+func setBoolQ(m map[string]any, key string, q url.Values, names ...string) {
+	for _, name := range names {
+		vs, ok := q[name]
+		if !ok || len(vs) == 0 {
+			continue
+		}
+		switch strings.ToLower(vs[0]) {
+		case "0", "false":
+			m[key] = false
+		default:
+			m[key] = true
+		}
+		return
+	}
+}
+
+// linkUserinfo returns the decoded userinfo of a link URL, which for trojan /
+// vless / hysteria2 links carries the password or uuid.
+func linkUserinfo(u *url.URL) string {
+	if u == nil || u.User == nil {
+		return ""
+	}
+	if p, ok := u.User.Password(); ok {
+		return p
+	}
+	return u.User.Username()
+}
+
+// splitSSUserinfo decodes SIP002 userinfo: either plain "method:password" or
+// base64 of it (possibly percent-encoded).
+func splitSSUserinfo(userinfo string) (cipher, password string, ok bool) {
+	if userinfo == "" {
+		return "", "", false
+	}
+	info := userinfo
+	if u, err := url.PathUnescape(info); err == nil {
+		info = u
+	}
+	if !strings.Contains(info, ":") {
+		dec, err := tryBase64([]byte(info))
+		if err != nil {
+			return "", "", false
+		}
+		info = string(dec)
+	}
+	i := strings.IndexByte(info, ':')
+	if i <= 0 {
+		return "", "", false
+	}
+	return info[:i], info[i+1:], true
 }
 
 // ---------------------------------------------------------------- helpers
