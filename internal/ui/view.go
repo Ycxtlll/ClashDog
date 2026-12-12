@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 
 	"clashdog/internal/clashparse"
@@ -536,13 +537,27 @@ func (m Model) renderStatus(w int) string {
 	case statusErr:
 		st = redStyle
 	}
-	left := " " + st.Render(truncate(msg, w-42))
 	proxyPart := dimStyle.Render("直连")
 	if m.app.Cfg.Proxy != "" {
 		proxyPart = yellowStyle.Render(truncate(m.app.Cfg.Proxy, 30))
 	}
-	right := dimStyle.Render("⛁ ") + proxyPart +
-		dimStyle.Render(" · "+truncate(m.app.Path, 40))
+	right := dimStyle.Render("⛁ ") + proxyPart
+	if ps := m.app.ProxyStatus(); ps.Running {
+		eg := ps.Egress
+		if eg == "" {
+			eg = "首个"
+		}
+		right += dimStyle.Render(" ⇄ ") + cyanStyle.Render(truncate(ps.Listen, 21)) +
+			dimStyle.Render("→"+truncate(eg, 18))
+	} else if ps.Err != "" && m.app.Cfg.Proxyd.Listen != "" {
+		right += redStyle.Render(" ⇄ 错误")
+	}
+	right += dimStyle.Render(" · " + truncate(m.app.Path, 30))
+	msgW := w - lipgloss.Width(right) - 2
+	if msgW < 8 {
+		msgW = 8
+	}
+	left := " " + st.Render(truncate(msg, msgW))
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
 	line := left
 	if gap >= 1 {
@@ -560,7 +575,7 @@ func (m Model) renderActionBar(w int) string {
 	switch m.view {
 	case viewDetail:
 		chips = []chip{
-			{"↑↓", "移动"}, {"/", "过滤"}, {"t", "测速"},
+			{"↑↓", "移动"}, {"/", "过滤"}, {"Enter", "出口"}, {"t", "测速"},
 			{"r", "刷新"}, {"e", "编辑"}, {"d", "删除"}, {"esc", "返回"},
 		}
 	case viewOnboarding:
@@ -615,9 +630,15 @@ func (m Model) renderHelp() string {
 		boldStyle.Render("详情"),
 		helpRow("↑/↓ j/k", "移动"),
 		helpRow("/", "按名称过滤节点"),
+		helpRow("Enter", "设为出口节点"),
 		helpRow("t", "延迟测试（TCP/TLS 探测）"),
 		helpRow("r", "刷新"),
 		helpRow("esc", "返回"),
+		"",
+		boldStyle.Render("代理设置"),
+		helpRow("Tab", "切换字段"),
+		helpRow("Enter", "保存并应用"),
+		helpRow("Esc", "取消"),
 		"",
 		boldStyle.Render("表单"),
 		helpRow("Tab", "切换字段"),
@@ -650,30 +671,30 @@ func (m Model) renderConfirm() string {
 }
 
 func (m Model) renderProxySettings() string {
-	proxyPrompt, intervalPrompt := "  ", "  "
-	if m.proxyFocus == 0 {
-		proxyPrompt = "› "
-	} else {
-		intervalPrompt = "› "
-	}
-	m.proxyIn.Prompt = proxyPrompt
-	m.intervalIn.Prompt = intervalPrompt
-	proxyLbl := dimStyle.Render(padRight("代理", 12))
-	intervalLbl := dimStyle.Render(padRight("默认间隔", 12))
-	if m.proxyFocus == 0 {
-		proxyLbl = cyanStyle.Render(padRight("代理", 12))
-	} else {
-		intervalLbl = cyanStyle.Render(padRight("默认间隔", 12))
-	}
+	labels := []string{"抓取代理", "默认间隔", "代理监听", "出口节点"}
+	inputs := []*textinput.Model{&m.proxyIn, &m.intervalIn, &m.listenIn, &m.egressIn}
 	content := []string{
-		titleStyle.Render("代理与默认设置"),
+		titleStyle.Render("代理设置"),
 		"",
-		proxyLbl + m.proxyIn.View(),
-		intervalLbl + m.intervalIn.View(),
-		"",
-		dimStyle.Render("http://主机:端口 · socks5://主机:端口 · 留空 = 直连"),
-		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
 	}
+	for i, in := range inputs {
+		var lbl string
+		if i == m.proxyFocus {
+			in.Prompt = "› "
+			lbl = cyanStyle.Render(padRight(labels[i], 12))
+		} else {
+			in.Prompt = "  "
+			lbl = dimStyle.Render(padRight(labels[i], 12))
+		}
+		content = append(content, lbl+in.View())
+	}
+	content = append(content,
+		"",
+		dimStyle.Render("抓取代理: http://主机:端口 · socks5://… · 留空 = 直连"),
+		dimStyle.Render("代理监听: 对外提供 SOCKS5/HTTP 的端口（留空 = 关闭）"),
+		dimStyle.Render("出口节点: 流量经哪个订阅节点转发（留空 = 首个节点）"),
+		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
+	)
 	return boxStyle.Render(strings.Join(content, "\n"))
 }
 

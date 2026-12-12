@@ -4,15 +4,20 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"clashdog/internal/clashparse"
 	"clashdog/internal/config"
+	"clashdog/internal/proxyd"
 	"clashdog/internal/scheduler"
 	"clashdog/internal/store"
 	"clashdog/internal/subfetch"
+	"clashdog/internal/tunnel"
 )
 
 // App is the assembled application.
@@ -23,6 +28,10 @@ type App struct {
 	Fetcher *subfetch.Fetcher
 	Sched   *scheduler.Manager
 	Version string
+
+	proxyMu  sync.Mutex
+	proxySrv *proxyd.Server
+	proxyErr string
 }
 
 // New loads config and builds the app.
@@ -110,5 +119,111 @@ func (a *App) SetProxy(p string) error {
 	return a.rebuildFetcher()
 }
 
-// Close stops the scheduler.
-func (a *App) Close() { a.Sched.Stop() }
+// ProxyStatus is the TUI-facing view of the mixed-port server.
+type ProxyStatus struct {
+	Running bool
+	Listen  string
+	Egress  string
+	Err     string
+	Conns   int64
+}
+
+// StartProxyD starts the mixed-port server from the current config, replacing
+// any previous instance. An empty listen address leaves it stopped.
+func (a *App) StartProxyD() error {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	return a.startProxyLocked()
+}
+
+func (a *App) startProxyLocked() error {
+	if a.proxySrv != nil {
+		a.proxySrv.Close()
+		a.proxySrv = nil
+	}
+	listen := strings.TrimSpace(a.Cfg.Proxyd.Listen)
+	if listen == "" {
+		a.proxyErr = ""
+		return errors.New("代理监听未配置（空 = 关闭）")
+	}
+	srv, err := proxyd.New(listen, func(ctx context.Context, target string) (net.Conn, error) {
+		d, err := a.egressDialer()
+		if err != nil {
+			return nil, err
+		}
+		return d.DialContext(ctx, target)
+	})
+	if err != nil {
+		a.proxyErr = err.Error()
+		return err
+	}
+	a.proxySrv = srv
+	a.proxyErr = ""
+	go func() { _ = srv.Serve() }()
+	return nil
+}
+
+// StopProxyD stops the mixed-port server.
+func (a *App) StopProxyD() {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	if a.proxySrv != nil {
+		a.proxySrv.Close()
+		a.proxySrv = nil
+	}
+}
+
+func (a *App) egressDialer() (tunnel.Dialer, error) {
+	p, err := a.ResolveEgress()
+	if err != nil {
+		return nil, err
+	}
+	return tunnel.New(p)
+}
+
+// ResolveEgress finds the configured egress node in the cached profiles.
+// An empty egress name selects the first cached node.
+func (a *App) ResolveEgress() (clashparse.Proxy, error) {
+	name := strings.TrimSpace(a.Cfg.Proxyd.Egress)
+	for _, sub := range a.Cfg.Subs {
+		prof, ok := a.Store.LoadProfile(sub.Name)
+		if !ok || prof == nil {
+			continue
+		}
+		for _, p := range prof.Proxies {
+			if name == "" || p.Name == name {
+				return p, nil
+			}
+		}
+	}
+	if name == "" {
+		return clashparse.Proxy{}, errors.New("没有可用的出口节点（刷新订阅后重试）")
+	}
+	return clashparse.Proxy{}, fmt.Errorf("出口节点 %q 不在已缓存的订阅中", name)
+}
+
+// SetEgress switches the egress node; it applies on the next dial.
+func (a *App) SetEgress(name string) { a.Cfg.Proxyd.Egress = strings.TrimSpace(name) }
+
+// ProxyStatus reports the running state for the TUI.
+func (a *App) ProxyStatus() ProxyStatus {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	st := ProxyStatus{
+		Listen: a.Cfg.Proxyd.Listen,
+		Egress: a.Cfg.Proxyd.Egress,
+		Err:    a.proxyErr,
+	}
+	if a.proxySrv != nil {
+		st.Running = true
+		st.Listen = a.proxySrv.Addr().String()
+		st.Conns = a.proxySrv.Conns()
+	}
+	return st
+}
+
+// Close stops the scheduler and the proxy server.
+func (a *App) Close() {
+	a.Sched.Stop()
+	a.StopProxyD()
+}

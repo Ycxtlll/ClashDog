@@ -137,7 +137,7 @@ func TestConfirmView(t *testing.T) {
 func TestProxyView(t *testing.T) {
 	m := newTestModel(t)
 	m.view = viewProxy
-	assertContains(t, m.View(), "代理与默认设置", "默认间隔", "留空 = 直连")
+	assertContains(t, m.View(), "代理设置", "抓取代理", "默认间隔", "代理监听", "出口节点", "留空 = 直连", "留空 = 关闭")
 }
 
 func TestFormView(t *testing.T) {
@@ -408,4 +408,71 @@ func TestDetailLongServerKeepsLatency(t *testing.T) {
 			t.Errorf("line %d width %d > %d: %q", i+1, lw, m.width, line)
 		}
 	}
+}
+
+func TestDetailEnterSetsEgress(t *testing.T) {
+	m := newTestModel(t)
+	if err := m.app.Store.SaveProfile("机场A", m.subs[0].Profile); err != nil {
+		t.Fatal(err)
+	}
+	m.view, m.detailSub, m.detailCur = viewDetail, 0, 0
+	mm := *m
+	ret, _ := mm.handleKey(keyRune('j'))
+	mm = ret.(Model)
+	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	mm = ret.(Model)
+	if got := mm.app.Cfg.Proxyd.Egress; got != "TKY 02" {
+		t.Fatalf("egress = %q, want TKY 02", got)
+	}
+	assertContains(t, mm.View(), "出口节点：TKY 02")
+	p, err := mm.app.ResolveEgress()
+	if err != nil {
+		t.Fatalf("ResolveEgress: %v", err)
+	}
+	if p.Name != "TKY 02" {
+		t.Fatalf("ResolveEgress name = %q, want TKY 02", p.Name)
+	}
+}
+
+func TestProxyPanelCyclesAndStarts(t *testing.T) {
+	m := newTestModel(t)
+	if err := m.app.Store.SaveProfile("机场A", m.subs[0].Profile); err != nil {
+		t.Fatal(err)
+	}
+	ret, _ := m.openProxy()
+	mm := ret.(Model)
+	if mm.view != viewProxy || mm.proxyFocus != 0 {
+		t.Fatalf("view=%v focus=%d", mm.view, mm.proxyFocus)
+	}
+	for i := 0; i < 3; i++ {
+		ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+		mm = ret.(Model)
+	}
+	if mm.proxyFocus != 3 {
+		t.Fatalf("focus = %d, want 3", mm.proxyFocus)
+	}
+	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyTab})
+	mm = ret.(Model)
+	if mm.proxyFocus != 0 { // wraps around
+		t.Fatalf("focus = %d, want 0 (wrap)", mm.proxyFocus)
+	}
+	mm.listenIn.SetValue("127.0.0.1:0")
+	mm.egressIn.SetValue("TKY 02")
+	ret, _ = mm.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	mm = ret.(Model)
+	if mm.view != viewHome {
+		t.Fatalf("view = %v, want viewHome", mm.view)
+	}
+	ps := mm.app.ProxyStatus()
+	if !ps.Running {
+		t.Fatalf("proxy not running: %+v", ps)
+	}
+	t.Cleanup(mm.app.StopProxyD)
+	if ps.Listen == "127.0.0.1:0" || ps.Listen == "" {
+		t.Fatalf("listen = %q, want real ephemeral port", ps.Listen)
+	}
+	if ps.Egress != "TKY 02" {
+		t.Fatalf("egress = %q, want TKY 02", ps.Egress)
+	}
+	assertContains(t, mm.View(), "⇄", "→TKY 02")
 }

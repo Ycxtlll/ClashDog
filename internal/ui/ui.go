@@ -92,6 +92,8 @@ type Model struct {
 	// proxy settings
 	proxyIn    textinput.Model
 	intervalIn textinput.Model
+	listenIn   textinput.Model
+	egressIn   textinput.Model
 	proxyFocus int
 
 	width, height int
@@ -123,6 +125,16 @@ func New(a *app.App) *Model {
 	m.intervalIn.Prompt = "  "
 	m.intervalIn.Placeholder = "6h"
 	m.intervalIn.CharLimit = 16
+
+	m.listenIn = textinput.New()
+	m.listenIn.Prompt = "  "
+	m.listenIn.Placeholder = "127.0.0.1:7890（空 = 关闭）"
+	m.listenIn.CharLimit = 64
+
+	m.egressIn = textinput.New()
+	m.egressIn.Prompt = "  "
+	m.egressIn.Placeholder = "空 = 首个节点"
+	m.egressIn.CharLimit = 64
 
 	states, _ := a.Store.LoadState()
 	for _, sub := range a.Cfg.Subs {
@@ -357,6 +369,13 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filtering = true
 		m.filterIn.SetValue(m.filter)
 		return m, m.filterIn.Focus()
+	case "enter":
+		if m.detailCur < len(vis) {
+			p := m.subs[m.detailSub].Profile.Proxies[vis[m.detailCur]]
+			m.app.SetEgress(p.Name)
+			_ = m.app.SaveConfig()
+			m.setStatusKind("出口节点："+p.Name+"（下次连接生效）", statusOK)
+		}
 	case "t":
 		return m.startLatency()
 	case "r":
@@ -638,60 +657,101 @@ func (m *Model) doDelete() (tea.Model, tea.Cmd) {
 func (m Model) openProxy() (tea.Model, tea.Cmd) {
 	m.proxyIn.SetValue(m.app.Cfg.Proxy)
 	m.intervalIn.SetValue(m.app.Cfg.Refresh.Interval)
-	m.proxyFocus = 0
+	m.listenIn.SetValue(m.app.Cfg.Proxyd.Listen)
+	m.egressIn.SetValue(m.app.Cfg.Proxyd.Egress)
 	m.view = viewProxy
-	return m, m.proxyIn.Focus()
+	return m, m.setProxyFocus(0)
+}
+
+// proxyInputs lists the panel inputs in focus order.
+func (m *Model) proxyInputs() []*textinput.Model {
+	return []*textinput.Model{&m.proxyIn, &m.intervalIn, &m.listenIn, &m.egressIn}
+}
+
+func (m *Model) setProxyFocus(i int) tea.Cmd {
+	var cmd tea.Cmd
+	for j, in := range m.proxyInputs() {
+		if j == i {
+			in.Prompt = "› "
+			cmd = in.Focus()
+		} else {
+			in.Prompt = "  "
+			in.Blur()
+		}
+	}
+	m.proxyFocus = i
+	return cmd
 }
 
 func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "tab", "down":
-		if m.proxyFocus == 0 {
-			m.proxyFocus = 1
-			m.proxyIn.Blur()
-			m.proxyIn.Prompt = "  "
-			m.intervalIn.Prompt = "› "
-			return m, m.intervalIn.Focus()
-		}
+		return m, m.setProxyFocus((m.proxyFocus + 1) % 4)
 	case "shift+tab", "up":
-		if m.proxyFocus == 1 {
-			m.proxyFocus = 0
-			m.intervalIn.Blur()
-			m.intervalIn.Prompt = "  "
-			m.proxyIn.Prompt = "› "
-			return m, m.proxyIn.Focus()
-		}
+		return m, m.setProxyFocus((m.proxyFocus + 3) % 4)
 	case "enter":
-		p := strings.TrimSpace(m.proxyIn.Value())
-		if err := m.app.SetProxy(p); err != nil {
-			m.setStatusKind("代理错误: "+err.Error(), statusErr)
-			return m, nil
-		}
-		if iv := strings.TrimSpace(m.intervalIn.Value()); iv != "" {
-			if _, err := config.ParseDuration(iv); err == nil {
-				m.app.Cfg.Refresh.Interval = iv
-			}
-		}
-		_ = m.app.SaveConfig()
-		m.app.SyncSubs()
-		m.view = viewHome
-		label := "直连"
-		if m.app.Cfg.Proxy != "" {
-			label = m.app.Cfg.Proxy
-		}
-		m.setStatusKind("设置已保存（代理: "+label+"）", statusOK)
-		return m, nil
+		return m.saveProxyForm()
 	case "esc":
 		m.view = viewHome
 		return m, nil
 	default:
 		var cmd tea.Cmd
-		if m.proxyFocus == 0 {
+		switch m.proxyFocus {
+		case 0:
 			m.proxyIn, cmd = m.proxyIn.Update(msg)
-		} else {
+		case 1:
 			m.intervalIn, cmd = m.intervalIn.Update(msg)
+		case 2:
+			m.listenIn, cmd = m.listenIn.Update(msg)
+		default:
+			m.egressIn, cmd = m.egressIn.Update(msg)
 		}
 		return m, cmd
+	}
+}
+
+// saveProxyForm persists all four panel fields and (re)starts or stops the
+// mixed-port server according to the listen address.
+func (m Model) saveProxyForm() (tea.Model, tea.Cmd) {
+	p := strings.TrimSpace(m.proxyIn.Value())
+	if err := m.app.SetProxy(p); err != nil {
+		m.setStatusKind("代理错误: "+err.Error(), statusErr)
+		return m, nil
+	}
+	if iv := strings.TrimSpace(m.intervalIn.Value()); iv != "" {
+		if _, err := config.ParseDuration(iv); err == nil {
+			m.app.Cfg.Refresh.Interval = iv
+		}
+	}
+	listen := strings.TrimSpace(m.listenIn.Value())
+	egress := strings.TrimSpace(m.egressIn.Value())
+	m.app.Cfg.Proxyd.Listen = listen
+	m.app.SetEgress(egress)
+	_ = m.app.SaveConfig()
+	m.app.SyncSubs()
+
+	if listen != "" {
+		if err := m.app.StartProxyD(); err != nil {
+			m.setStatusKind("代理服务启动失败: "+err.Error(), statusErr)
+			m.view = viewHome
+			return m, nil
+		}
+	} else {
+		m.app.StopProxyD()
+	}
+	m.view = viewHome
+	if st := m.app.ProxyStatus(); st.Running {
+		eg := st.Egress
+		if eg == "" {
+			eg = "首个节点"
+		}
+		m.setStatusKind(fmt.Sprintf("设置已保存（代理服务 %s → %s）", st.Listen, eg), statusOK)
+	} else {
+		label := "直连"
+		if m.app.Cfg.Proxy != "" {
+			label = m.app.Cfg.Proxy
+		}
+		m.setStatusKind("设置已保存（抓取代理: "+label+"，代理服务关闭）", statusOK)
 	}
 	return m, nil
 }

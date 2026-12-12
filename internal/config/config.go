@@ -61,10 +61,17 @@ type Refresh struct {
 	OnStart  bool   `yaml:"on_start"`
 }
 
+// Proxyd configures the mixed-port proxy server (empty listen = disabled).
+type Proxyd struct {
+	Listen string `yaml:"listen,omitempty"`
+	Egress string `yaml:"egress,omitempty"`
+}
+
 // Config is the whole config.yaml document.
 type Config struct {
 	Proxy   string         `yaml:"proxy,omitempty"`
 	Refresh Refresh        `yaml:"refresh,omitempty"`
+	Proxyd  Proxyd         `yaml:"proxyd,omitempty"`
 	Subs    []Subscription `yaml:"subs,omitempty"`
 }
 
@@ -137,6 +144,8 @@ func Save(path string, c *Config) error {
 // Normalize trims values and applies defaults.
 func (c *Config) Normalize() {
 	c.Proxy = strings.TrimSpace(c.Proxy)
+	c.Proxyd.Listen = strings.TrimSpace(c.Proxyd.Listen)
+	c.Proxyd.Egress = strings.TrimSpace(c.Proxyd.Egress)
 	if strings.TrimSpace(c.Refresh.Interval) == "" {
 		c.Refresh.Interval = DefaultInterval.String()
 	}

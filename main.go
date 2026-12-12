@@ -112,6 +112,9 @@ func runTUI(path string) error {
 		return err
 	}
 	defer a.Close()
+	if a.Cfg.Proxyd.Listen != "" {
+		_ = a.StartProxyD() // failure is surfaced in the TUI status bar
+	}
 	p := tea.NewProgram(ui.New(a), tea.WithAltScreen())
 	_, err = p.Run()
 	return err
