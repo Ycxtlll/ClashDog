@@ -1,5 +1,7 @@
 # 🐕 ClashDog
 
+![ClashDog icon](<assets/icon-128.png>)
+
 轻量级纯 TUI 的 **Clash 订阅管理器**：管理多个机场订阅，解析**配额 / 到期时间 / 节点列表**，
 按订阅独立间隔**定时自动刷新**，支持节点延迟测试。出站请求（拉订阅等）可配置全局
 HTTP/HTTPS/SOCKS5 代理 —— 不需要系统代理、不需要 Clash 在运行。
@@ -34,6 +36,11 @@ $env:VERSION="v0.1.0"; .\build.ps1  # 指定版本号
 # 或直接：
 go build -trimpath -ldflags "-s -w" -o dist\clashdog.exe .
 ```
+
+> Windows 图标：`build.ps1` 在图标比 `resource.syso` 新时自动经 `go tool rsrc`
+> 从 `assets/favicon.ico` 生成并链接进 exe（rsrc 以 tool 依赖声明在 go.mod，不进二进制）。
+> 重绘图标：改 `scripts/make-icon.py` 后运行 `python scripts\make-icon.py`，
+> 重新生成 `assets/` 下全部尺寸（SVG + PNG + ico）。
 
 ## 使用
 
@@ -108,7 +115,8 @@ ClashDog/
 │   ├── scheduler/         # 每订阅 ticker 调度
 │   ├── latency/           # 并发 TCP/TLS 探测
 │   └── ui/                # Bubble Tea 界面
-├── scripts/               # 冒烟测试脚本
+├── scripts/               # 冒烟测试脚本 + 图标生成器
+├── assets/                # 图标：icon.svg + PNG 多尺寸 + favicon.ico
 ├── docs/PLAN.md           # 技术选型与规划
 └── build.ps1
 ```

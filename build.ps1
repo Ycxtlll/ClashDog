@@ -11,6 +11,16 @@ if (-not $env:VERSION) {
 
 New-Item -ItemType Directory -Force -Path dist | Out-Null
 
+# Windows exe icon: assets/favicon.ico → resource.syso (auto-linked by go build).
+# Regenerated when the icon is newer than the .syso.
+$ico = "assets\favicon.ico"
+$syso = "resource.syso"
+if ((Test-Path $ico) -and ((-not (Test-Path $syso)) -or (Get-Item $ico).LastWriteTime -gt (Get-Item $syso).LastWriteTime)) {
+    Write-Host "generating $syso from $ico ..."
+    go tool rsrc -ico $ico -arch amd64 -o $syso
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 $ldflags = "-s -w -X main.version=$env:VERSION"
 Write-Host "building dist\clashdog.exe ($env:VERSION) ..."
 go build -trimpath -ldflags $ldflags -o dist\clashdog.exe .
