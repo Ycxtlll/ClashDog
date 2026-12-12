@@ -28,6 +28,15 @@ var (
 	boxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(lipgloss.Color("240"))
+
+	ruleStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
+
+	barStyle      = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	barKeyStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("213"))
+	barLabelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	barSepStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("239"))
+
+	statusMsgStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
 func padRight(s string, w int) string {

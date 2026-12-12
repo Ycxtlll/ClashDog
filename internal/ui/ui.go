@@ -4,6 +4,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -27,6 +28,16 @@ const (
 	viewHelp
 	viewConfirmDelete
 	viewProxy
+	viewOnboarding
+)
+
+// statusKind colors the status line message.
+type statusKind int
+
+const (
+	statusInfo statusKind = iota
+	statusOK
+	statusErr
 )
 
 // ---------------------------------------------------------------- messages
@@ -83,9 +94,12 @@ type Model struct {
 	intervalIn textinput.Model
 	proxyFocus int
 
+	// onboarding
+	onbIn textinput.Model
+
 	width, height int
 	status        string
-	statusAt      time.Time
+	statusK       statusKind
 	now           time.Time
 	nextTimes     map[string]time.Time
 }
@@ -113,6 +127,12 @@ func New(a *app.App) *Model {
 	m.intervalIn.Placeholder = "6h"
 	m.intervalIn.CharLimit = 16
 
+	m.onbIn = textinput.New()
+	m.onbIn.Prompt = "› "
+	m.onbIn.Placeholder = "https://example.com/sub?token=…"
+	m.onbIn.CharLimit = 512
+	m.onbIn.Width = 56
+
 	states, _ := a.Store.LoadState()
 	for _, sub := range a.Cfg.Subs {
 		sv := &SubView{Sub: sub}
@@ -132,12 +152,20 @@ func New(a *app.App) *Model {
 			}
 		}
 	}
+	if len(m.subs) == 0 {
+		m.view = viewOnboarding // first run: guide the user to import a URL
+	}
 	return m
 }
 
-// Init starts the clock tick and the scheduler-result listener.
+// Init starts the clock tick, the scheduler-result listener and (on the
+// first-run screen) focuses the URL input.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(tick(), m.waitResult())
+	cmds := []tea.Cmd{tick(), m.waitResult()}
+	if m.view == viewOnboarding {
+		cmds = append(cmds, m.onbIn.Focus())
+	}
+	return tea.Batch(cmds...)
 }
 
 func tick() tea.Cmd {
@@ -208,9 +236,9 @@ func (m *Model) handleResult(msg resultMsg) (tea.Model, tea.Cmd) {
 				extra += fmt.Sprintf("，已用 %s/%s (%.0f%%)",
 					clashparse.FormatBytes(q.Used()), clashparse.FormatBytes(q.Total), q.Percent())
 			}
-			m.setStatus(fmt.Sprintf("%s 已刷新 · %s", msg.Sub, extra))
+			m.setStatusKind(fmt.Sprintf("%s 已刷新 · %s", msg.Sub, extra), statusOK)
 		} else {
-			m.setStatus(fmt.Sprintf("%s 刷新失败: %v", msg.Sub, msg.Err))
+			m.setStatusKind(fmt.Sprintf("%s 刷新失败: %v", msg.Sub, msg.Err), statusErr)
 		}
 		break
 	}
@@ -236,6 +264,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case viewProxy:
 		return m.updateProxy(msg)
+	case viewOnboarding:
+		return m.updateOnboarding(msg)
 	case viewForm:
 		return m.updateForm(msg)
 	case viewDetail:
@@ -289,7 +319,7 @@ func (m Model) updateHome(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "s":
 		return m.openProxy()
-	case "?", "h":
+	case "?":
 		m.view = viewHelp
 	case "q":
 		return m, tea.Quit
@@ -337,14 +367,6 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.detailCur < len(vis)-1 {
 			m.detailCur++
 		}
-	case "pgup":
-		m.detailCur -= 10
-	case "pgdown":
-		m.detailCur += 10
-	case "home":
-		m.detailCur = 0
-	case "end":
-		m.detailCur = len(vis) - 1
 	case "/":
 		m.filtering = true
 		m.filterIn.SetValue(m.filter)
@@ -437,7 +459,7 @@ func (m *Model) handleLatencyDone() (tea.Model, tea.Cmd) {
 		if sv.Profile != nil {
 			_ = m.app.Store.SaveProfile(sv.Sub.Name, sv.Profile)
 		}
-		m.setStatus(fmt.Sprintf("测速完成: %d/%d 存活", m.testOK, m.testTotal))
+		m.setStatusKind(fmt.Sprintf("测速完成: %d/%d 存活", m.testOK, m.testTotal), statusOK)
 	}
 	return m, nil
 }
@@ -455,6 +477,7 @@ func (m Model) openForm(idx int) (tea.Model, tea.Cmd) {
 		f.fields[i].Placeholder = placeholders[i]
 	}
 	f.editing = idx >= 0
+	f.focus = 1 // start at URL; the name is optional when adding
 	if f.editing {
 		sv := m.subs[idx]
 		f.origName = sv.Sub.Name
@@ -462,7 +485,6 @@ func (m Model) openForm(idx int) (tea.Model, tea.Cmd) {
 		f.fields[1].SetValue(sv.Sub.URL)
 		f.fields[2].SetValue(sv.Sub.UA)
 		f.fields[3].SetValue(sv.Sub.Interval)
-		f.focus = 1
 	}
 	m.form = f
 	m.view = viewForm
@@ -534,33 +556,30 @@ func (m Model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	f := &m.form
 	name := strings.TrimSpace(f.fields[0].Value())
-	url := strings.TrimSpace(f.fields[1].Value())
+	urlStr := strings.TrimSpace(f.fields[1].Value())
 	ua := strings.TrimSpace(f.fields[2].Value())
 	iv := strings.TrimSpace(f.fields[3].Value())
-	if f.editing {
-		name = f.origName
-	}
-	if name == "" {
-		m.setStatus("名称不能为空")
-		return m, nil
-	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		m.setStatus("URL 必须以 http:// 或 https:// 开头")
+	if !strings.HasPrefix(urlStr, "http://") && !strings.HasPrefix(urlStr, "https://") {
+		m.setStatusKind("URL 必须以 http:// 或 https:// 开头", statusErr)
 		return m, nil
 	}
 	if iv != "" {
 		if _, err := config.ParseDuration(iv); err != nil {
-			m.setStatus("间隔格式错误: " + iv)
+			m.setStatusKind("间隔格式错误: "+iv, statusErr)
 			return m, nil
 		}
 	}
-	if !f.editing {
-		if _, dup := m.app.Cfg.FindSub(name); dup != nil {
-			m.setStatus("订阅已存在: " + name)
+	if f.editing {
+		name = f.origName
+	} else {
+		if name == "" {
+			name = uniqueName(deriveName(urlStr), m.subExists)
+		} else if _, dup := m.app.Cfg.FindSub(name); dup != nil {
+			m.setStatusKind("订阅已存在: "+name, statusErr)
 			return m, nil
 		}
 	}
-	sub := config.Subscription{Name: name, URL: url, UA: ua, Interval: iv}
+	sub := config.Subscription{Name: name, URL: urlStr, UA: ua, Interval: iv}
 	idx := m.app.Cfg.AddOrUpdate(sub)
 	_ = m.app.SaveConfig()
 	m.app.SyncSubs()
@@ -572,8 +591,13 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	if f.editing {
 		verb = "已更新"
 	}
-	m.setStatus(fmt.Sprintf("%s %s，开始刷新 ...", verb, name))
+	m.setStatusKind(fmt.Sprintf("%s %s — 正在刷新 ...", verb, name), statusOK)
 	return m, nil
+}
+
+func (m *Model) subExists(name string) bool {
+	_, s := m.app.Cfg.FindSub(name)
+	return s != nil
 }
 
 func (m *Model) upsertSubView(sub config.Subscription, cfgIdx int) int {
@@ -619,7 +643,7 @@ func (m *Model) doDelete() (tea.Model, tea.Cmd) {
 		m.detailSub = 0
 	}
 	m.view = viewHome
-	m.setStatus("已删除 " + name)
+	m.setStatusKind("已删除 "+name, statusOK)
 	return m, nil
 }
 
@@ -654,7 +678,7 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		p := strings.TrimSpace(m.proxyIn.Value())
 		if err := m.app.SetProxy(p); err != nil {
-			m.setStatus("代理错误: " + err.Error())
+			m.setStatusKind("代理错误: "+err.Error(), statusErr)
 			return m, nil
 		}
 		if iv := strings.TrimSpace(m.intervalIn.Value()); iv != "" {
@@ -665,11 +689,11 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		_ = m.app.SaveConfig()
 		m.app.SyncSubs()
 		m.view = viewHome
-		label := "direct"
+		label := "直连"
 		if m.app.Cfg.Proxy != "" {
 			label = m.app.Cfg.Proxy
 		}
-		m.setStatus("设置已保存（代理: " + label + "）")
+		m.setStatusKind("设置已保存（代理: "+label+"）", statusOK)
 		return m, nil
 	case "esc":
 		m.view = viewHome
@@ -686,9 +710,78 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// ---------------------------------------------------------------- onboarding
+
+func (m Model) updateOnboarding(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		return m.importURL(m.onbIn.Value())
+	case "esc":
+		m.view = viewHome
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.onbIn, cmd = m.onbIn.Update(msg)
+	return m, cmd
+}
+
+// importURL adds a subscription from a bare URL (first-run import flow),
+// deriving a name from the URL host.
+func (m Model) importURL(raw string) (tea.Model, tea.Cmd) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		m.setStatusKind("请输入订阅地址", statusErr)
+		return m, nil
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		m.setStatusKind("地址需以 http:// 或 https:// 开头", statusErr)
+		return m, nil
+	}
+	name := uniqueName(deriveName(u), m.subExists)
+	sub := config.Subscription{Name: name, URL: u}
+	idx := m.app.Cfg.AddOrUpdate(sub)
+	_ = m.app.SaveConfig()
+	m.app.SyncSubs()
+	pos := m.upsertSubView(sub, idx)
+	m.view = viewHome
+	m.cursor = pos
+	m.triggerRefresh(pos)
+	m.setStatusKind("已导入 "+name+" — 正在刷新 ...", statusOK)
+	return m, nil
+}
+
+// deriveName builds a default subscription name from a URL host.
+func deriveName(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	return strings.TrimPrefix(u.Hostname(), "www.")
+}
+
+func uniqueName(base string, exists func(string) bool) string {
+	if base == "" {
+		base = "订阅"
+	}
+	if !exists(base) {
+		return base
+	}
+	for i := 2; i < 1000; i++ {
+		n := fmt.Sprintf("%s-%d", base, i)
+		if !exists(n) {
+			return n
+		}
+	}
+	return fmt.Sprintf("%s-%d", base, time.Now().Unix())
+}
+
 // ---------------------------------------------------------------- misc
 
 func (m *Model) setStatus(s string) {
+	m.setStatusKind(s, statusInfo)
+}
+
+func (m *Model) setStatusKind(s string, k statusKind) {
 	m.status = s
-	m.statusAt = time.Now()
+	m.statusK = k
 }

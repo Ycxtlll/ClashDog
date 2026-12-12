@@ -10,7 +10,9 @@ import (
 	"clashdog/internal/clashparse"
 )
 
-// View renders the whole screen.
+// View renders the whole screen:
+//
+//	header (title + rule) │ body (fills the window) │ status line │ action bar
 func (m Model) View() string {
 	w := m.width
 	if w <= 0 {
@@ -21,20 +23,17 @@ func (m Model) View() string {
 		h = 24
 	}
 	var b strings.Builder
-	b.WriteString(m.renderHeader(w))
+	b.WriteString(m.renderHeader(w)) // two lines: title + rule
 	b.WriteString("\n")
-	bodyH := h - 3
-	if bodyH < 3 {
-		bodyH = 3
+	bodyH := h - 4
+	if bodyH < 1 {
+		bodyH = 1
 	}
-	switch m.view {
-	case viewDetail:
-		b.WriteString(m.renderDetail(w, bodyH))
-	default:
-		b.WriteString(m.renderHome(w, bodyH))
-	}
+	b.WriteString(m.renderBody(w, bodyH))
 	b.WriteString("\n")
 	b.WriteString(m.renderStatus(w))
+	b.WriteString("\n")
+	b.WriteString(m.renderActionBar(w))
 	s := b.String()
 	switch m.view {
 	case viewHelp:
@@ -47,6 +46,26 @@ func (m Model) View() string {
 		s = overlay(s, m.renderForm(), w, h)
 	}
 	return s
+}
+
+func (m Model) renderBody(w, bodyH int) string {
+	var s string
+	switch m.view {
+	case viewDetail:
+		s = m.renderDetail(w)
+	case viewOnboarding:
+		s = m.renderOnboarding(w, bodyH)
+	default:
+		s = m.renderHome(w)
+	}
+	lines := strings.Split(s, "\n")
+	for len(lines) < bodyH {
+		lines = append(lines, "")
+	}
+	if len(lines) > bodyH {
+		lines = lines[:bodyH]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ---------------------------------------------------------------- header
@@ -66,12 +85,13 @@ func (m Model) renderHeader(w int) string {
 	if gap < 1 {
 		gap = 1
 	}
-	return left + strings.Repeat(" ", gap) + right
+	rule := strings.Repeat("─", w)
+	return left + strings.Repeat(" ", gap) + right + "\n" + ruleStyle.Render(rule)
 }
 
 // ---------------------------------------------------------------- home
 
-func (m Model) renderHome(w, _ int) string {
+func (m Model) renderHome(w int) string {
 	wide := w >= 104
 	nameW := w - 90
 	if !wide {
@@ -130,12 +150,12 @@ func (m Model) homeRow(i int, wide bool, nameW int) string {
 	if q.Has && q.Total > 0 {
 		used = clashparse.FormatPair(q.Used(), q.Total)
 	}
-	prefix := "  "
+	nameCell := truncate(sv.Sub.Name, nameW-2)
 	if sel {
-		prefix = "▸ "
+		nameCell = cyanStyle.Render("▸") + " " + nameCell
 	}
 	cells := []string{
-		padRight(prefix+truncate(sv.Sub.Name, nameW-2), nameW),
+		padRight(nameCell, nameW),
 		padLeft(nodes, 5),
 		quotaBar(q),
 	}
@@ -245,7 +265,7 @@ func (m Model) statusCell(sv *SubView) string {
 
 // ---------------------------------------------------------------- detail
 
-func (m Model) renderDetail(w, _ int) string {
+func (m Model) renderDetail(w int) string {
 	if m.detailSub >= len(m.subs) {
 		return ""
 	}
@@ -314,12 +334,12 @@ func (m Model) renderDetail(w, _ int) string {
 	for ri, idx := range vis {
 		p := sv.Profile.Proxies[idx]
 		sel := ri == cur
-		prefix := "  "
+		nameCell := truncate(p.Name, nameW-2)
 		if sel {
-			prefix = "▸ "
+			nameCell = cyanStyle.Render("▸") + " " + nameCell
 		}
 		cells := []string{
-			padRight(prefix+truncate(p.Name, nameW-2), nameW),
+			padRight(nameCell, nameW),
 			dimStyle.Render(padRight(truncate(p.Type, typeW), typeW)),
 			padRight(truncate(p.Server, serverW-1)+fmt.Sprintf(":%d", p.Port), serverW),
 		}
@@ -338,7 +358,6 @@ func (m Model) renderDetail(w, _ int) string {
 	if len(vis) == 0 {
 		b.WriteString("  " + dimStyle.Render("没有匹配的节点") + "\n")
 	}
-	b.WriteString("  " + dimStyle.Render("/ 过滤 · t 测速 · r 刷新 · e 编辑 · d 删除 · esc 返回"))
 	return b.String()
 }
 
@@ -370,32 +389,109 @@ func latCell(p clashparse.Proxy, w int) string {
 	return st.Render(s)
 }
 
+// ---------------------------------------------------------------- onboarding
+
+func (m Model) renderOnboarding(w, bodyH int) string {
+	lines := []string{
+		"",
+		titleStyle.Render("🐕  欢迎使用 ClashDog"),
+		"",
+		"  轻量级 Clash 订阅管理器 —— 粘贴机场订阅地址即可导入。",
+		"  自动解析节点列表、流量配额与到期时间，并按间隔定时刷新。",
+		"",
+		dimStyle.Render("  订阅地址"),
+		"  " + m.onbIn.View(),
+		"",
+		dimStyle.Render("  支持 Clash YAML / base64 / 节点链接格式；"),
+		dimStyle.Render("  导入后可随时改名、调整间隔或删除。"),
+	}
+	box := boxStyle.Render(strings.Join(lines, "\n"))
+	ol := strings.Split(box, "\n")
+	top := (bodyH - len(ol)) / 2
+	if top < 0 {
+		top = 0
+	}
+	out := make([]string, 0, bodyH)
+	for i := 0; i < top; i++ {
+		out = append(out, "")
+	}
+	for i := 0; i < len(ol) && len(out) < bodyH; i++ {
+		out = append(out, ol[i])
+	}
+	for len(out) < bodyH {
+		out = append(out, "")
+	}
+	return strings.Join(out, "\n")
+}
+
 // ---------------------------------------------------------------- status bar
 
 func (m Model) renderStatus(w int) string {
-	left := ""
-	if time.Since(m.statusAt) < 8*time.Second {
-		left = m.status
-	} else {
+	msg := m.status
+	if msg == "" {
 		switch m.view {
-		case viewDetail:
-			left = "↑↓ 移动 · / 过滤 · t 测速 · r 刷新 · esc 返回"
+		case viewOnboarding:
+			msg = "粘贴订阅地址后按 Enter 导入"
 		default:
-			left = "↑↓ 选择 · enter 节点 · r 刷新 · a 添加 · e 编辑 · d 删除 · s 代理 · ? 帮助 · q 退出"
+			msg = "就绪"
 		}
 	}
-	proxy := "direct"
+	st := statusMsgStyle
+	switch m.statusK {
+	case statusOK:
+		st = greenStyle
+	case statusErr:
+		st = redStyle
+	}
+	left := " " + st.Render(msg)
+	proxy := "直连"
 	if m.app.Cfg.Proxy != "" {
 		proxy = m.app.Cfg.Proxy
 	}
-	right := "⛁ " + truncate(proxy, 30) + " · " + truncate(m.app.Path, 44)
-	leftW := lipgloss.Width(left)
-	rightW := lipgloss.Width(right)
-	gap := w - leftW - rightW
+	right := dimStyle.Render("⛁ " + truncate(proxy, 30) + " · " + truncate(m.app.Path, 44))
+	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
-		return truncate(left, w)
+		return left
 	}
-	return dimStyle.Render(left) + strings.Repeat(" ", gap) + dimStyle.Render(right)
+	return left + strings.Repeat(" ", gap) + right
+}
+
+// ---------------------------------------------------------------- action bar
+
+type chip struct{ key, label string }
+
+func (m Model) renderActionBar(w int) string {
+	var chips []chip
+	switch m.view {
+	case viewDetail:
+		chips = []chip{
+			{"↑↓", "移动"}, {"/", "过滤"}, {"t", "测速"},
+			{"r", "刷新"}, {"e", "编辑"}, {"d", "删除"}, {"esc", "返回"},
+		}
+	case viewOnboarding:
+		chips = []chip{{"Enter", "导入"}, {"Esc", "跳过"}}
+	case viewConfirmDelete:
+		chips = []chip{{"y", "删除"}, {"n / Esc", "取消"}}
+	case viewHelp:
+		chips = []chip{{"任意键", "关闭"}}
+	case viewForm, viewProxy:
+		chips = []chip{{"Tab", "切换"}, {"Enter", "保存"}, {"Esc", "取消"}}
+	default:
+		chips = []chip{
+			{"↑↓", "选择"}, {"Enter", "节点"}, {"r", "刷新"}, {"R", "全部"},
+			{"a", "添加"}, {"e", "编辑"}, {"d", "删除"}, {"s", "代理"},
+			{"?", "帮助"}, {"q", "退出"},
+		}
+	}
+	parts := make([]string, 0, len(chips))
+	for _, c := range chips {
+		parts = append(parts, barKeyStyle.Render(c.key)+" "+barLabelStyle.Render(c.label))
+	}
+	line := " " + strings.Join(parts, barSepStyle.Render("  "))
+	if lw := lipgloss.Width(line); lw < w {
+		line += strings.Repeat(" ", w-lw)
+	}
+	return barStyle.Render(line)
 }
 
 // ---------------------------------------------------------------- overlays
@@ -413,14 +509,17 @@ func (m Model) renderHelp() string {
 		"  ?               本帮助        q 退出",
 		"",
 		boldStyle.Render("详情"),
-		"  ↑/↓ PgUp/PgDn  移动",
-		"  /              按名称过滤节点",
-		"  t              延迟测试（TCP/TLS 探测）",
-		"  r              刷新            esc/q 返回",
+		"  ↑/↓ j/k         移动",
+		"  /               按名称过滤节点",
+		"  t               延迟测试（TCP/TLS 探测）",
+		"  r               刷新            esc 返回",
 		"",
 		boldStyle.Render("表单"),
-		"  Tab / Shift+Tab  切换字段",
-		"  Enter            保存        Esc 取消",
+		"  Tab             切换字段",
+		"  Enter           保存        Esc 取消",
+		"",
+		boldStyle.Render("首次启动"),
+		"  粘贴订阅地址 + Enter  直接导入",
 		"",
 		dimStyle.Render("（任意键关闭）"),
 	}
