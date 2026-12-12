@@ -326,7 +326,11 @@ func (m Model) renderDetail(w, bodyH int) string {
 	}
 	sv := m.subs[m.detailSub]
 	wide := w >= 104
-	const nameW, typeW, serverW, latW = 32, 9, 26, 9
+	nameW, typeW, latW := 32, 9, 9
+	serverW := 26
+	if wide {
+		serverW = 30
+	}
 	groupsW := 0
 	if wide {
 		groupsW = w - (nameW + typeW + serverW + latW) - 4
@@ -400,11 +404,11 @@ func (m Model) renderDetail(w, bodyH int) string {
 		}
 		cells := []string{
 			padRight(nameCell, nameW),
-			dimStyle.Render(padRight(truncate(p.Type, typeW), typeW)),
+			typeStyle(p.Type).Render(padRight(truncate(p.Type, typeW), typeW)),
 			padRight(truncate(fmt.Sprintf("%s:%d", p.Server, p.Port), serverW), serverW),
 		}
 		if wide {
-			g := groupsOf(sv.Profile, p.Name)
+			g := formatGroups(groupsOf(sv.Profile, p.Name))
 			cells = append(cells, dimStyle.Render(padRight(truncate(g, groupsW), groupsW)))
 		}
 		cells = append(cells, latCell(p, latW))
@@ -424,7 +428,7 @@ func (m Model) renderDetail(w, bodyH int) string {
 	return b.String()
 }
 
-func groupsOf(p *clashparse.Profile, name string) string {
+func groupsOf(p *clashparse.Profile, name string) []string {
 	var out []string
 	for _, g := range p.Groups {
 		for _, x := range g.Proxies {
@@ -434,14 +438,41 @@ func groupsOf(p *clashparse.Profile, name string) string {
 			}
 		}
 	}
-	return strings.Join(out, ", ")
+	return out
+}
+
+// formatGroups collapses long memberships to the first two plus "+N".
+func formatGroups(gs []string) string {
+	if len(gs) > 2 {
+		return strings.Join(gs[:2], ", ") + fmt.Sprintf(" +%d", len(gs)-2)
+	}
+	return strings.Join(gs, ", ")
+}
+
+func typeStyle(t string) lipgloss.Style {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "ss", "shadowsocks":
+		return typeSS
+	case "vmess":
+		return typeVMess
+	case "trojan":
+		return typeTrojan
+	case "vless":
+		return typeVLess
+	case "hysteria", "hysteria2":
+		return typeHysteria
+	case "ssr", "shadowsocksr":
+		return typeSSR
+	default:
+		return dimStyle
+	}
 }
 
 func latCell(p clashparse.Proxy, w int) string {
 	if p.LatencyMs < 0 {
 		return dimStyle.Render(padLeft("—", w))
 	}
-	s := padLeft(fmt.Sprintf("%d ms", p.LatencyMs), w)
+	num := padLeft(fmt.Sprintf("%d", p.LatencyMs), w-3)
 	st := latGreen
 	switch {
 	case p.LatencyMs >= 400:
@@ -449,7 +480,7 @@ func latCell(p clashparse.Proxy, w int) string {
 	case p.LatencyMs >= 150:
 		st = latYellow
 	}
-	return st.Render(s)
+	return st.Render(num) + dimStyle.Render(" ms")
 }
 
 // ---------------------------------------------------------------- onboarding

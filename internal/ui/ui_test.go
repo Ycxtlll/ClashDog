@@ -114,7 +114,7 @@ func TestDetailView(t *testing.T) {
 	m.detailCur = 0
 	assertContains(t, m.View(),
 		"类型", "服务器", "分组", "延迟",
-		"HK 01", "123 ms", "PROXY", "tk.example.com",
+		"HK 01", "123", " ms", "PROXY", "tk.example.com",
 		"个节点", "已用", "到期",
 		// detail action bar
 		"测速", "过滤", "返回",
@@ -402,7 +402,7 @@ func TestDetailLongServerKeepsLatency(t *testing.T) {
 	m.view, m.detailSub, m.detailCur = viewDetail, 0, 0
 	v := m.View()
 	// the latency cell must survive a long server name (column overflow fix)
-	assertContains(t, v, "1234 ms")
+	assertContains(t, v, "1234", " ms")
 	for i, line := range strings.Split(v, "\n") {
 		if lw := lipgloss.Width(line); lw > m.width {
 			t.Errorf("line %d width %d > %d: %q", i+1, lw, m.width, line)

@@ -25,6 +25,13 @@ var (
 	latYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
 	latRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 
+	typeSS       = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
+	typeVMess    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	typeTrojan   = lipgloss.NewStyle().Foreground(lipgloss.Color("176"))
+	typeVLess    = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	typeHysteria = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	typeSSR      = lipgloss.NewStyle().Foreground(lipgloss.Color("204"))
+
 	boxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(lipgloss.Color("240"))
