@@ -59,7 +59,7 @@ func (a *App) rebuildFetcher() error {
 func (a *App) RefreshSub(ctx context.Context, name string) (*clashparse.Profile, store.SubState, error) {
 	_, sub := a.Cfg.FindSub(name)
 	if sub == nil {
-		err := fmt.Errorf("subscription %q not found", name)
+		err := fmt.Errorf("未找到订阅 %q", name)
 		st := store.SubState{LastRefresh: time.Now(), LastErr: err.Error()}
 		a.persistState(name, st)
 		return nil, st, err

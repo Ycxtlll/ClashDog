@@ -101,10 +101,11 @@ func New(a *app.App) *Model {
 	m.filterIn = textinput.New()
 	m.filterIn.Prompt = "/ "
 	m.filterIn.CharLimit = 64
+	m.filterIn.Placeholder = "节点名称…"
 
 	m.proxyIn = textinput.New()
 	m.proxyIn.Prompt = "  "
-	m.proxyIn.Placeholder = "http://127.0.0.1:7890  (empty = direct)"
+	m.proxyIn.Placeholder = "http://127.0.0.1:7890（留空 = 直连）"
 	m.proxyIn.CharLimit = 256
 
 	m.intervalIn = textinput.New()
@@ -202,14 +203,14 @@ func (m *Model) handleResult(msg resultMsg) (tea.Model, tea.Cmd) {
 		if msg.Err == nil && msg.Profile != nil {
 			sv.Profile = msg.Profile
 			q := msg.Profile.Quota
-			extra := fmt.Sprintf("%d nodes", len(msg.Profile.Proxies))
+			extra := fmt.Sprintf("%d 个节点", len(msg.Profile.Proxies))
 			if q.Has && q.Total > 0 {
-				extra += fmt.Sprintf(", used %s/%s (%.0f%%)",
+				extra += fmt.Sprintf("，已用 %s/%s (%.0f%%)",
 					clashparse.FormatBytes(q.Used()), clashparse.FormatBytes(q.Total), q.Percent())
 			}
-			m.setStatus(fmt.Sprintf("%s refreshed · %s", msg.Sub, extra))
+			m.setStatus(fmt.Sprintf("%s 已刷新 · %s", msg.Sub, extra))
 		} else {
-			m.setStatus(fmt.Sprintf("%s failed: %v", msg.Sub, msg.Err))
+			m.setStatus(fmt.Sprintf("%s 刷新失败: %v", msg.Sub, msg.Err))
 		}
 		break
 	}
@@ -303,7 +304,7 @@ func (m *Model) triggerRefresh(i int) {
 	sv := m.subs[i]
 	sv.Fetching = true
 	m.app.Sched.Trigger(sv.Sub.Name)
-	m.setStatus("refreshing " + sv.Sub.Name + " ...")
+	m.setStatus("正在刷新 " + sv.Sub.Name + " ...")
 }
 
 // ---------------------------------------------------------------- detail
@@ -406,7 +407,7 @@ func (m Model) startLatency() (tea.Model, tea.Cmd) {
 	m.testCancel = cancel
 	m.testCh = make(chan latency.Result, m.testTotal+1)
 	go latency.TestAll(ctx, sv.Profile.Proxies, 5*time.Second, 24, m.testCh)
-	m.setStatus(fmt.Sprintf("testing latency of %d nodes ...", m.testTotal))
+	m.setStatus(fmt.Sprintf("正在测速 %d 个节点 ...", m.testTotal))
 	return m, m.waitLatency()
 }
 
@@ -436,7 +437,7 @@ func (m *Model) handleLatencyDone() (tea.Model, tea.Cmd) {
 		if sv.Profile != nil {
 			_ = m.app.Store.SaveProfile(sv.Sub.Name, sv.Profile)
 		}
-		m.setStatus(fmt.Sprintf("latency test done: %d/%d alive", m.testOK, m.testTotal))
+		m.setStatus(fmt.Sprintf("测速完成: %d/%d 存活", m.testOK, m.testTotal))
 	}
 	return m, nil
 }
@@ -445,7 +446,7 @@ func (m *Model) handleLatencyDone() (tea.Model, tea.Cmd) {
 
 func (m Model) openForm(idx int) (tea.Model, tea.Cmd) {
 	f := formModel{}
-	placeholders := []string{"subscription name", "https://example.com/sub?token=…", "User-Agent (optional)", "interval e.g. 6h / 12h / 1d"}
+	placeholders := []string{"订阅名称", "https://example.com/sub?token=…", "User-Agent（可选）", "刷新间隔，如 6h / 12h / 7d"}
 	f.fields = make([]textinput.Model, 4)
 	for i := range f.fields {
 		f.fields[i] = textinput.New()
@@ -540,22 +541,22 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 		name = f.origName
 	}
 	if name == "" {
-		m.setStatus("name is required")
+		m.setStatus("名称不能为空")
 		return m, nil
 	}
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		m.setStatus("URL must start with http:// or https://")
+		m.setStatus("URL 必须以 http:// 或 https:// 开头")
 		return m, nil
 	}
 	if iv != "" {
 		if _, err := config.ParseDuration(iv); err != nil {
-			m.setStatus("bad interval: " + iv)
+			m.setStatus("间隔格式错误: " + iv)
 			return m, nil
 		}
 	}
 	if !f.editing {
 		if _, dup := m.app.Cfg.FindSub(name); dup != nil {
-			m.setStatus("subscription already exists: " + name)
+			m.setStatus("订阅已存在: " + name)
 			return m, nil
 		}
 	}
@@ -567,11 +568,11 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	m.view = viewHome
 	m.cursor = pos
 	m.triggerRefresh(pos)
-	verb := "added"
+	verb := "已添加"
 	if f.editing {
-		verb = "updated"
+		verb = "已更新"
 	}
-	m.setStatus(fmt.Sprintf("%s %s — refreshing ...", verb, name))
+	m.setStatus(fmt.Sprintf("%s %s，开始刷新 ...", verb, name))
 	return m, nil
 }
 
@@ -618,7 +619,7 @@ func (m *Model) doDelete() (tea.Model, tea.Cmd) {
 		m.detailSub = 0
 	}
 	m.view = viewHome
-	m.setStatus("deleted " + name)
+	m.setStatus("已删除 " + name)
 	return m, nil
 }
 
@@ -653,7 +654,7 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		p := strings.TrimSpace(m.proxyIn.Value())
 		if err := m.app.SetProxy(p); err != nil {
-			m.setStatus("proxy error: " + err.Error())
+			m.setStatus("代理错误: " + err.Error())
 			return m, nil
 		}
 		if iv := strings.TrimSpace(m.intervalIn.Value()); iv != "" {
@@ -668,7 +669,7 @@ func (m Model) updateProxy(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.app.Cfg.Proxy != "" {
 			label = m.app.Cfg.Proxy
 		}
-		m.setStatus("settings saved (proxy: " + label + ")")
+		m.setStatus("设置已保存（代理: " + label + "）")
 		return m, nil
 	case "esc":
 		m.view = viewHome

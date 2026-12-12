@@ -144,6 +144,22 @@ func TestFormatBytes(t *testing.T) {
 	}
 }
 
+func TestFormatPair(t *testing.T) {
+	cases := []struct {
+		used, total uint64
+		want        string
+	}{
+		{6 << 30, 100 << 30, "6.0/100.0 GB"},
+		{512, 1024, "0.5/1.0 KB"},
+		{1536, 2048, "1.5/2.0 KB"},
+	}
+	for _, c := range cases {
+		if got := FormatPair(c.used, c.total); got != c.want {
+			t.Errorf("FormatPair(%d,%d) = %q want %q", c.used, c.total, got, c.want)
+		}
+	}
+}
+
 func TestQuotaMath(t *testing.T) {
 	q := Quota{Upload: 100, Download: 300, Total: 1000, Expire: 1767225600}
 	if q.Used() != 400 {

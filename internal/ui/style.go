@@ -8,14 +8,14 @@ import (
 )
 
 var (
-	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	boldStyle  = lipgloss.NewStyle().Bold(true)
-	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	cyanStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
-	greenStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	boldStyle   = lipgloss.NewStyle().Bold(true)
+	dimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	cyanStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
+	greenStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	yellowStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
-	redStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	selStyle   = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	redStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	selStyle    = lipgloss.NewStyle().Background(lipgloss.Color("236"))
 
 	barGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("40"))
 	barYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
@@ -26,8 +26,8 @@ var (
 	latRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 
 	boxStyle = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("240"))
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("240"))
 )
 
 func padRight(s string, w int) string {

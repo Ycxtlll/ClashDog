@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-runewidth"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-runewidth"
 
 	"clashdog/internal/app"
 	"clashdog/internal/clashparse"
@@ -83,16 +83,16 @@ func parseArgs(args []string) (path, cmd string, rest []string) {
 }
 
 func usage() {
-	fmt.Print(`ClashDog — lightweight Clash subscription manager (TUI)
+	fmt.Print(`ClashDog — 轻量级 TUI Clash 订阅管理器
 
-Usage:
-  clashdog                     launch the TUI
-  clashdog refresh [-s NAME]   fetch subscriptions headlessly, print summary
-  clashdog test [-s NAME]      latency-test a subscription's nodes
-  clashdog version             print version
+用法:
+  clashdog                     启动 TUI
+  clashdog refresh [-s 名称]   无头刷新（全部或指定订阅），打印汇总表
+  clashdog test [-s 名称]      延迟测试某订阅的节点
+  clashdog version             打印版本
 
-Flags:
-  -config PATH                 config file (default %APPDATA%\ClashDog\config.yaml)
+参数:
+  -config PATH                 配置文件路径（默认 %APPDATA%\ClashDog\config.yaml）
 `)
 }
 
@@ -128,14 +128,14 @@ func runRefresh(path, subName string) error {
 	if subName != "" {
 		_, s := a.Cfg.FindSub(subName)
 		if s == nil {
-			return fmt.Errorf("subscription %q not found", subName)
+			return fmt.Errorf("未找到订阅 %q", subName)
 		}
 		targets = []config.Subscription{*s}
 	} else {
 		targets = a.Cfg.Subs
 	}
 	if len(targets) == 0 {
-		fmt.Println("no subscriptions configured — add one in the TUI (press a)")
+		fmt.Println("尚未配置订阅 — 在 TUI 中按 a 添加")
 		return nil
 	}
 
@@ -145,7 +145,7 @@ func runRefresh(path, subName string) error {
 	rowf := func(name, nodes, quota, exp, status string) string {
 		return fmt.Sprintf("%s %6s  %-24s %-18s %s", padR(name, 22), nodes, quota, exp, status)
 	}
-	fmt.Println(rowf("NAME", "NODES", "QUOTA", "EXPIRES", "STATUS"))
+	fmt.Println(rowf("名称", "节点", "配额", "到期", "状态"))
 	fails := 0
 	for _, sub := range targets {
 		prof, _, err := a.RefreshSub(ctx, sub.Name)
@@ -165,7 +165,7 @@ func runRefresh(path, subName string) error {
 			exp = t.Format("2006-01-02")
 		}
 		fmt.Println(rowf(sub.Name, fmt.Sprint(len(prof.Proxies)), quotaStr, exp,
-			fmt.Sprintf("%d groups", len(prof.Groups))))
+			fmt.Sprintf("%d 个分组", len(prof.Groups))))
 	}
 	if fails > 0 {
 		fmt.Printf("\n%d/%d failed\n", fails, len(targets))
@@ -185,13 +185,13 @@ func runTest(path, subName string) error {
 	if subName != "" {
 		_, s := a.Cfg.FindSub(subName)
 		if s == nil {
-			return fmt.Errorf("subscription %q not found", subName)
+			return fmt.Errorf("未找到订阅 %q", subName)
 		}
 		sub = *s
 	} else if len(a.Cfg.Subs) == 1 {
 		sub = a.Cfg.Subs[0]
 	} else {
-		return fmt.Errorf("pick a subscription with -s NAME")
+		return fmt.Errorf("请用 -s 指定订阅")
 	}
 
 	prof, ok := a.Store.LoadProfile(sub.Name)
@@ -200,14 +200,14 @@ func runTest(path, subName string) error {
 		defer cancel()
 		prof, _, err = a.RefreshSub(ctx, sub.Name)
 		if err != nil {
-			return fmt.Errorf("fetch %q: %w", sub.Name, err)
+			return fmt.Errorf("拉取 %q 失败: %w", sub.Name, err)
 		}
 	}
 	if len(prof.Proxies) == 0 {
-		return fmt.Errorf("no nodes in %q", sub.Name)
+		return fmt.Errorf("%q 中没有节点", sub.Name)
 	}
 
-	fmt.Printf("testing %d nodes of %q ...\n", len(prof.Proxies), sub.Name)
+	fmt.Printf("正在测试 %q 的 %d 个节点 ...\n", sub.Name, len(prof.Proxies))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	ch := make(chan latency.Result, len(prof.Proxies)+1)
@@ -227,12 +227,12 @@ func runTest(path, subName string) error {
 	for _, r := range results {
 		if r.OK {
 			alive++
-			fmt.Printf("  %7d ms  %s\n", r.Ms, r.Name)
+			fmt.Printf("  %s  %s\n", padR(fmt.Sprintf("%d ms", r.Ms), 8), r.Name)
 		} else {
-			fmt.Printf("  %8s   %s\n", "timeout", r.Name)
+			fmt.Printf("  %s  %s\n", padR("超时", 8), r.Name)
 		}
 	}
-	fmt.Printf("\n%d/%d alive\n", alive, len(results))
+	fmt.Printf("\n%d/%d 存活\n", alive, len(results))
 	return nil
 }
 

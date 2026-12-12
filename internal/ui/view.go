@@ -59,7 +59,7 @@ func (m Model) renderHeader(w int) string {
 		}
 	}
 	left := titleStyle.Render("🐕 ClashDog") + "  " +
-		dimStyle.Render(fmt.Sprintf("v%s · %d subs · %d nodes",
+		dimStyle.Render(fmt.Sprintf("v%s · %d 个订阅 · %d 个节点",
 			strings.TrimPrefix(m.version, "v"), len(m.subs), total))
 	right := dimStyle.Render(m.now.Format("15:04:05"))
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
@@ -73,9 +73,9 @@ func (m Model) renderHeader(w int) string {
 
 func (m Model) renderHome(w, _ int) string {
 	wide := w >= 104
-	nameW := w - 89
+	nameW := w - 90
 	if !wide {
-		nameW = w - 58
+		nameW = w - 59
 	}
 	if nameW < 10 {
 		nameW = 10
@@ -87,7 +87,7 @@ func (m Model) renderHome(w, _ int) string {
 	b.WriteString(homeHeader(wide, nameW))
 	b.WriteString("\n")
 	if len(m.subs) == 0 {
-		b.WriteString("\n  " + dimStyle.Render("no subscriptions yet — press ") + boldStyle.Render("a") + dimStyle.Render(" to add one"))
+		b.WriteString("\n  " + dimStyle.Render("还没有订阅 — 按 ") + boldStyle.Render("a") + dimStyle.Render(" 添加"))
 		return b.String()
 	}
 	for i := range m.subs {
@@ -99,20 +99,20 @@ func (m Model) renderHome(w, _ int) string {
 
 func homeHeader(wide bool, nameW int) string {
 	cells := []string{
-		dimStyle.Render(padRight("NAME", nameW)),
-		dimStyle.Render(padLeft("NODES", 5)),
-		dimStyle.Render(padRight("QUOTA", 22)),
+		dimStyle.Render(padRight("名称", nameW)),
+		dimStyle.Render(padLeft("节点", 5)),
+		dimStyle.Render(padRight("配额", 22)),
 	}
 	if wide {
-		cells = append(cells, dimStyle.Render(padLeft("USED", 15)))
+		cells = append(cells, dimStyle.Render(padLeft("已用", 15)))
 	}
-	cells = append(cells, dimStyle.Render(padRight("EXPIRES", 18)))
+	cells = append(cells, dimStyle.Render(padRight("到期", 18)))
 	if wide {
-		cells = append(cells, dimStyle.Render(padLeft("LAST", 14)))
+		cells = append(cells, dimStyle.Render(padLeft("上次刷新", 14)))
 	}
 	cells = append(cells,
-		dimStyle.Render(padLeft("NEXT", 7)),
-		dimStyle.Render("ST"),
+		dimStyle.Render(padLeft("下次", 8)),
+		dimStyle.Render("状态"),
 	)
 	return strings.Join(cells, " ")
 }
@@ -128,8 +128,7 @@ func (m Model) homeRow(i int, wide bool, nameW int) string {
 	}
 	used := "–"
 	if q.Has && q.Total > 0 {
-		used = fmt.Sprintf("%s/%s %.0f%%",
-			clashparse.FormatBytes(q.Used()), clashparse.FormatBytes(q.Total), q.Percent())
+		used = clashparse.FormatPair(q.Used(), q.Total)
 	}
 	prefix := "  "
 	if sel {
@@ -147,7 +146,7 @@ func (m Model) homeRow(i int, wide bool, nameW int) string {
 	if wide {
 		cells = append(cells, padLeft(m.lastCell(sv), 14))
 	}
-	cells = append(cells, padLeft(m.nextCell(sv), 7), m.statusCell(sv))
+	cells = append(cells, padLeft(m.nextCell(sv), 8), m.statusCell(sv))
 
 	row := strings.Join(cells, " ")
 	if sel {
@@ -184,22 +183,21 @@ func expiresCell(q clashparse.Quota) string {
 	days := int(time.Until(t).Hours() / 24)
 	s := t.Format("2006-01-02")
 	st := dimStyle
-	switch {
-	case days < 0:
-		s += " expired"
+	if days < 0 {
+		s += " 已到期"
 		st = redStyle
-	case days <= 15:
-		s += fmt.Sprintf(" %dd", days)
-		st = yellowStyle
-	default:
-		s += fmt.Sprintf(" %dd", days)
+	} else {
+		s += fmt.Sprintf(" %d天", days)
+		if days <= 15 {
+			st = yellowStyle
+		}
 	}
 	return st.Render(padRight(s, 18))
 }
 
 func (m Model) lastCell(sv *SubView) string {
 	if sv.State.LastRefresh.IsZero() {
-		return dimStyle.Render("never")
+		return dimStyle.Render("未刷新")
 	}
 	d := m.now.Sub(sv.State.LastRefresh)
 	var s string
@@ -227,9 +225,9 @@ func (m Model) nextCell(sv *SubView) string {
 		d = 0
 	}
 	if d >= time.Hour {
-		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+		return fmt.Sprintf("%d时%02d分", int(d.Hours()), int(d.Minutes())%60)
 	}
-	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+	return fmt.Sprintf("%d分%02d秒", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 func (m Model) statusCell(sv *SubView) string {
@@ -264,30 +262,30 @@ func (m Model) renderDetail(w, _ int) string {
 	// info line
 	parts := []string{boldStyle.Render(sv.Sub.Name)}
 	if sv.Profile != nil {
-		parts = append(parts, dimStyle.Render(fmt.Sprintf("%d nodes", len(sv.Profile.Proxies))))
+		parts = append(parts, dimStyle.Render(fmt.Sprintf("%d 个节点", len(sv.Profile.Proxies))))
 	}
 	q := sv.State.Quota
 	if q.Has && q.Total > 0 {
-		parts = append(parts, dimStyle.Render(fmt.Sprintf("used %s/%s (%.0f%%)",
+		parts = append(parts, dimStyle.Render(fmt.Sprintf("已用 %s/%s (%.0f%%)",
 			clashparse.FormatBytes(q.Used()), clashparse.FormatBytes(q.Total), q.Percent())))
 	}
 	if t := q.ExpireTime(); !t.IsZero() {
-		parts = append(parts, dimStyle.Render("expires "+t.Format("2006-01-02")))
+		parts = append(parts, dimStyle.Render("到期 "+t.Format("2006-01-02")))
 	}
 	if m.testing {
-		parts = append(parts, cyanStyle.Render(fmt.Sprintf("testing %d/%d", m.testDone, m.testTotal)))
+		parts = append(parts, cyanStyle.Render(fmt.Sprintf("测速 %d/%d", m.testDone, m.testTotal)))
 	}
 	switch {
 	case m.filtering:
-		parts = append(parts, yellowStyle.Render("filter: "+m.filterIn.Value()))
+		parts = append(parts, yellowStyle.Render("过滤: "+m.filterIn.Value()))
 	case m.filter != "":
-		parts = append(parts, yellowStyle.Render("filter: "+m.filter))
+		parts = append(parts, yellowStyle.Render("过滤: "+m.filter))
 	}
 	b.WriteString("  " + strings.Join(parts, dimStyle.Render(" · ")))
 	b.WriteString("\n")
 
 	if sv.Profile == nil {
-		msg := "no node data yet — press r to refresh"
+		msg := "暂无节点数据 — 按 r 刷新"
 		if sv.State.LastErr != "" {
 			msg = "✗ " + sv.State.LastErr
 		}
@@ -297,14 +295,14 @@ func (m Model) renderDetail(w, _ int) string {
 
 	// table header
 	hcells := []string{
-		dimStyle.Render(padRight("NAME", nameW)),
-		dimStyle.Render(padRight("TYPE", typeW)),
-		dimStyle.Render(padRight("SERVER", serverW)),
+		dimStyle.Render(padRight("名称", nameW)),
+		dimStyle.Render(padRight("类型", typeW)),
+		dimStyle.Render(padRight("服务器", serverW)),
 	}
 	if wide {
-		hcells = append(hcells, dimStyle.Render(padRight("GROUPS", groupsW)))
+		hcells = append(hcells, dimStyle.Render(padRight("分组", groupsW)))
 	}
-	hcells = append(hcells, dimStyle.Render(padLeft("LATENCY", latW)))
+	hcells = append(hcells, dimStyle.Render(padLeft("延迟", latW)))
 	b.WriteString(strings.Join(hcells, " "))
 	b.WriteString("\n")
 
@@ -338,9 +336,9 @@ func (m Model) renderDetail(w, _ int) string {
 		b.WriteString("\n")
 	}
 	if len(vis) == 0 {
-		b.WriteString("  " + dimStyle.Render("no nodes match the filter") + "\n")
+		b.WriteString("  " + dimStyle.Render("没有匹配的节点") + "\n")
 	}
-	b.WriteString("  " + dimStyle.Render("/ filter · t latency · r refresh · e edit · d delete · esc back"))
+	b.WriteString("  " + dimStyle.Render("/ 过滤 · t 测速 · r 刷新 · e 编辑 · d 删除 · esc 返回"))
 	return b.String()
 }
 
@@ -381,9 +379,9 @@ func (m Model) renderStatus(w int) string {
 	} else {
 		switch m.view {
 		case viewDetail:
-			left = "↑↓ move · / filter · t latency · r refresh · esc back"
+			left = "↑↓ 移动 · / 过滤 · t 测速 · r 刷新 · esc 返回"
 		default:
-			left = "↑↓ select · enter nodes · r refresh · a add · e edit · d delete · s proxy · ? help · q quit"
+			left = "↑↓ 选择 · enter 节点 · r 刷新 · a 添加 · e 编辑 · d 删除 · s 代理 · ? 帮助 · q 退出"
 		}
 	}
 	proxy := "direct"
@@ -404,27 +402,27 @@ func (m Model) renderStatus(w int) string {
 
 func (m Model) renderHelp() string {
 	content := []string{
-		titleStyle.Render("🐕 ClashDog — key bindings"),
+		titleStyle.Render("🐕 ClashDog — 按键说明"),
 		"",
-		boldStyle.Render("Home"),
-		"  ↑/↓ j/k         select subscription",
-		"  Enter           open node detail",
-		"  r / R           refresh current / all",
-		"  a / e / d       add / edit / delete subscription",
-		"  s               proxy & default interval",
-		"  ?               this help        q  quit",
+		boldStyle.Render("主页"),
+		"  ↑/↓ j/k         选择订阅",
+		"  Enter           打开节点详情",
+		"  r / R           刷新当前 / 全部",
+		"  a / e / d       添加 / 编辑 / 删除订阅",
+		"  s               代理与默认间隔",
+		"  ?               本帮助        q 退出",
 		"",
-		boldStyle.Render("Detail"),
-		"  ↑/↓ PgUp/PgDn  move",
-		"  /              filter nodes by name",
-		"  t              latency test (TCP/TLS probe)",
-		"  r              refresh            esc/q  back",
+		boldStyle.Render("详情"),
+		"  ↑/↓ PgUp/PgDn  移动",
+		"  /              按名称过滤节点",
+		"  t              延迟测试（TCP/TLS 探测）",
+		"  r              刷新            esc/q 返回",
 		"",
-		boldStyle.Render("Form"),
-		"  Tab / Shift+Tab  switch field",
-		"  Enter            save        esc  cancel",
+		boldStyle.Render("表单"),
+		"  Tab / Shift+Tab  切换字段",
+		"  Enter            保存        Esc 取消",
 		"",
-		dimStyle.Render("(any key closes)"),
+		dimStyle.Render("（任意键关闭）"),
 	}
 	return boxStyle.Render(strings.Join(content, "\n"))
 }
@@ -435,11 +433,11 @@ func (m Model) renderConfirm() string {
 		name = m.subs[m.pendingDel].Sub.Name
 	}
 	content := []string{
-		boldStyle.Render("Delete subscription?"),
+		boldStyle.Render("删除订阅？"),
 		"",
 		"  ▸ " + boldStyle.Render(name),
 		"",
-		dimStyle.Render("y  delete        n / Esc  cancel"),
+		dimStyle.Render("y  删除        n / Esc  取消"),
 	}
 	return boxStyle.Render(strings.Join(content, "\n"))
 }
@@ -454,23 +452,23 @@ func (m Model) renderProxySettings() string {
 	m.proxyIn.Prompt = proxyPrompt
 	m.intervalIn.Prompt = intervalPrompt
 	content := []string{
-		titleStyle.Render("Proxy & defaults"),
+		titleStyle.Render("代理与默认设置"),
 		"",
-		padRight("Proxy", 16) + m.proxyIn.View(),
-		padRight("Interval", 16) + m.intervalIn.View(),
+		padRight("代理", 16) + m.proxyIn.View(),
+		padRight("默认间隔", 16) + m.intervalIn.View(),
 		"",
-		dimStyle.Render("http://host:port · socks5://host:port · empty = direct"),
-		dimStyle.Render("Tab switch · Enter save · Esc cancel"),
+		dimStyle.Render("http://主机:端口 · socks5://主机:端口 · 留空 = 直连"),
+		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
 	}
 	return boxStyle.Render(strings.Join(content, "\n"))
 }
 
 func (m Model) renderForm() string {
-	title := "Add subscription"
+	title := "添加订阅"
 	if m.form.editing {
-		title = "Edit subscription — " + m.form.origName
+		title = "编辑订阅 — " + m.form.origName
 	}
-	labels := []string{"Name", "URL", "User-Agent", "Interval"}
+	labels := []string{"名称", "URL", "User-Agent", "间隔"}
 	content := []string{
 		titleStyle.Render(title),
 		"",
@@ -484,7 +482,7 @@ func (m Model) renderForm() string {
 	}
 	content = append(content,
 		"",
-		dimStyle.Render("Tab switch · Enter save · Esc cancel"),
+		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
 	)
 	return boxStyle.Render(strings.Join(content, "\n"))
 }

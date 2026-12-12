@@ -63,9 +63,9 @@ type Refresh struct {
 
 // Config is the whole config.yaml document.
 type Config struct {
-	Proxy   string          `yaml:"proxy,omitempty"`
-	Refresh Refresh         `yaml:"refresh,omitempty"`
-	Subs    []Subscription  `yaml:"subs,omitempty"`
+	Proxy   string         `yaml:"proxy,omitempty"`
+	Refresh Refresh        `yaml:"refresh,omitempty"`
+	Subs    []Subscription `yaml:"subs,omitempty"`
 }
 
 // ParseDuration parses time.ParseDuration plus a "d" (day) suffix,

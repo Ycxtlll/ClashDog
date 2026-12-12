@@ -80,7 +80,7 @@ type Profile struct {
 func Parse(body []byte) (*Profile, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
-		return nil, errors.New("empty subscription body")
+		return nil, errors.New("空的订阅内容")
 	}
 	if p, ok := tryYAML(trimmed); ok {
 		return p, nil
@@ -97,7 +97,7 @@ func Parse(body []byte) (*Profile, error) {
 	if p, ok := tryLinks(trimmed); ok {
 		return p, nil
 	}
-	return nil, errors.New("unrecognized subscription format")
+	return nil, errors.New("无法识别的订阅格式")
 }
 
 // ---------------------------------------------------------------- YAML
@@ -373,6 +373,26 @@ func intOf(v any) int {
 		return i
 	}
 	return 0
+}
+
+// FormatPair formats used/total sharing one unit, e.g. "6.0/100.0 GB".
+func FormatPair(used, total uint64) string {
+	const k = 1024.0
+	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
+	f := float64(total)
+	i := 0
+	for f >= k && i < len(units)-1 {
+		f /= k
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%.0f/%.0f %s", float64(used), float64(total), units[0])
+	}
+	div := 1.0
+	for j := 0; j < i; j++ {
+		div *= k
+	}
+	return fmt.Sprintf("%.1f/%.1f %s", float64(used)/div, float64(total)/div, units[i])
 }
 
 // FormatBytes renders a byte count as a human-friendly string.

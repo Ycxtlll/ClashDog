@@ -30,12 +30,12 @@ func NewFetcher(proxyURL string, timeout time.Duration) (*Fetcher, error) {
 	if s := strings.TrimSpace(proxyURL); s != "" {
 		u, err := url.Parse(s)
 		if err != nil {
-			return nil, fmt.Errorf("invalid proxy %q: %w", s, err)
+			return nil, fmt.Errorf("代理格式错误 %q: %w", s, err)
 		}
 		switch u.Scheme {
 		case "http", "https", "socks5":
 		default:
-			return nil, fmt.Errorf("unsupported proxy scheme %q (want http/https/socks5)", u.Scheme)
+			return nil, fmt.Errorf("不支持的代理协议 %q（支持 http/https/socks5）", u.Scheme)
 		}
 		tr.Proxy = http.ProxyURL(u)
 	}
