@@ -1,0 +1,12 @@
+# build output
+dist/
+*.exe
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# local data (when config lives in repo dir)
+data/

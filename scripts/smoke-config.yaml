@@ -1,0 +1,15 @@
+# Smoke-test config for the fake subscription server (scripts/fake-sub.py).
+# Usage: clashdog refresh -config scripts/smoke-config.yaml
+refresh:
+  interval: 6h
+  on_start: false
+subs:
+  - name: 机场A
+    url: http://127.0.0.1:8765/sub
+    interval: 12h
+  - name: 机场B-base64
+    url: http://127.0.0.1:8765/b64
+  - name: 机场C-links
+    url: http://127.0.0.1:8765/links
+  - name: 机场D-broken
+    url: http://127.0.0.1:8765/other

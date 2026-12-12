@@ -1,0 +1,67 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
+)
+
+var (
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	boldStyle  = lipgloss.NewStyle().Bold(true)
+	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	cyanStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
+	greenStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	yellowStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
+	redStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	selStyle   = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+
+	barGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("40"))
+	barYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
+	barRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+
+	latGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	latYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
+	latRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+
+	boxStyle = lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("240"))
+)
+
+func padRight(s string, w int) string {
+	gap := w - lipgloss.Width(s)
+	if gap <= 0 {
+		return s
+	}
+	return s + strings.Repeat(" ", gap)
+}
+
+func padLeft(s string, w int) string {
+	gap := w - lipgloss.Width(s)
+	if gap <= 0 {
+		return s
+	}
+	return strings.Repeat(" ", gap) + s
+}
+
+func truncate(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	var b strings.Builder
+	cw := 0
+	for _, r := range s {
+		rw := runewidth.RuneWidth(r)
+		if cw+rw > w-1 {
+			break
+		}
+		b.WriteRune(r)
+		cw += rw
+	}
+	return b.String() + "…"
+}

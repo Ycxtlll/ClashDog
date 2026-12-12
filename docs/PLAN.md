@@ -1,0 +1,102 @@
+# ClashDog — 技术选型与开发规划
+
+轻量级纯 TUI 的 Clash 订阅管理器：管理多个机场订阅，解析**配额 / 到期时间 / 节点列表**，
+按订阅独立间隔**定时自动刷新**，支持节点延迟测试。出站请求（拉订阅等）可配置全局
+HTTP/HTTPS/SOCKS5 代理。
+
+## 一、技术选型
+
+| 层 | 选型 | 理由 |
+|---|---|---|
+| 语言 | **Go 1.27** | Clash 生态原生是 Go（mihomo / Clash.Meta / sub-web），订阅格式与解析"母语级"；单静态二进制，零运行时依赖 |
+| TUI | **Bubble Tea + Bubbles + Lip Gloss**（charmbracelet） | Go TUI 事实标准；Bubbles 提供 textinput / spinner，Lip Gloss 提供样式 |
+| 订阅解析 | `gopkg.in/yaml.v3` + 标准库 | Clash 订阅为 YAML；兼容 base64 包裹、proxy-links（ss/vmess/trojan/vless/hy2）兜底 |
+| HTTP | 标准库 `net/http` | 自定义 UA、`ProxyURL`（http/https/socks5 通吃）、超时控制 |
+| 定时调度 | 标准库 `time.Ticker` 自研 | 每订阅独立 interval，无需 gocron 级依赖 |
+| 延迟测试 | 自研并发探测 | TCP dial（+TLS 握手）近似延迟，无需 Clash 在运行 |
+| 字符串宽度 | `mattn/go-runewidth` | CJK 宽字符对齐 |
+
+### 范围界定
+
+- ✅ 订阅管理：增删改，每订阅独立 UA / 刷新间隔 / 自定义 headers
+- ✅ 配额与到期：`subscription-userinfo` 响应头解析（upload/download/total/expire）
+- ✅ 定时自动刷新：后台调度器 + 状态栏下次刷新倒计时
+- ✅ 节点列表 + 延迟测试（TCP/TLS 探测，并发）
+- ✅ 全局代理设置：`http://`、`https://`、`socks5://`（用于拉取订阅等出站）
+- ❌ 全局/系统代理开关（不需要）
+- ❌ Clash RESTful API 集成、切节点（第一版不需要）
+
+## 二、架构
+
+```
+ClashDog/
+├── main.go                    # 入口：TUI 默认 / refresh 无头模式 / test / version
+├── internal/
+│   ├── config/                # config.yaml 读写、订阅模型、interval 解析
+│   ├── app/                   # 装配层：config+store+fetcher+scheduler，RefreshSub 核心流程
+│   ├── subfetch/              # HTTP 拉取（代理/UA/超时）+ subscription-userinfo 解析
+│   ├── clashparse/            # YAML / base64 / proxy-links → Profile{Proxies,Groups,Quota}
+│   ├── store/                 # 持久化：data/state.yaml + data/profiles/<name>.yaml 缓存
+│   ├── scheduler/             # 每订阅 ticker 调度，结果经 channel 推给 TUI
+│   ├── latency/               # 并发 TCP/TLS 延迟探测
+│   └── ui/                    # Bubble Tea：主页/详情/表单/帮助/确认/代理设置
+├── docs/PLAN.md
+├── build.ps1                  # 构建脚本（-trimpath -s -w + 版本号注入）
+└── dist/                      # 构建产物（gitignore）
+```
+
+数据流：
+
+```
+scheduler ──(ticker/手动 Trigger)──► app.RefreshSub(ctx, name)
+                                        │  subfetch.Fetch(url, ua, headers, proxy)
+                                        │  clashparse.Parse(body)  (+ userinfo 头)
+                                        │  store.SaveProfile / SaveState
+                                        ▼
+                                   chan scheduler.Result ──► ui (resultMsg)
+ui ──t──► latency.TestAll(profile) ──chan latency.Result──► ui 逐节点回填
+```
+
+## 三、配置格式（%APPDATA%\ClashDog\config.yaml，`-config` 可覆盖）
+
+```yaml
+proxy: http://127.0.0.1:7890   # 全局出站代理：http/https/socks5，可留空
+refresh:
+  interval: 6h                 # 默认刷新间隔
+  on_start: true               # 启动时刷新全部
+subs:
+  - name: 机场A
+    url: https://example.com/sub?token=xxx
+    ua: ClashforWindows/0.20.39  # 可省略，默认此值
+    interval: 12h                # 可省略，默认取 refresh.interval
+    headers: {}                  # 可选自定义请求头
+    enabled: true                # 可省略，默认 true
+```
+
+## 四、里程碑
+
+| # | 内容 | 状态 |
+|---|---|---|
+| M0 | git init + Go 1.27.5 安装 + 项目骨架 | ✅ |
+| M1 | config 层 + 订阅模型 + 全局代理设置 | ✅ |
+| M2 | subfetch / clashparse / store（YAML、base64、links、userinfo） | ✅ |
+| M3 | scheduler 定时刷新 | ✅ |
+| M4 | latency 并发延迟测试 | ✅ |
+| M5 | TUI：主页 / 详情 / 表单 / 帮助 / 确认 / 代理设置 | ✅ |
+| M6 | main.go 接线（TUI + refresh/test 无头命令）、测试、构建、README | ✅ |
+
+## 五、快捷键
+
+| 视图 | 键 | 动作 |
+|---|---|---|
+| 主页 | ↑/↓ 或 j/k | 选择订阅 |
+| 主页 | Enter | 进入节点详情 |
+| 主页 | r / R | 刷新当前 / 全部订阅 |
+| 主页 | a / e / d | 添加 / 编辑 / 删除订阅 |
+| 主页 | s | 代理与默认间隔设置 |
+| 主页 | q | 退出（? 帮助） |
+| 详情 | ↑/↓ j/k、PgUp/PgDn | 浏览节点 |
+| 详情 | / | 按名称过滤节点 |
+| 详情 | t / r | 延迟测试 / 刷新 |
+| 详情 | Esc | 返回主页 |
+| 表单 | Tab / Shift+Tab | 切换字段；Enter 提交；Esc 取消 |
