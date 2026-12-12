@@ -89,6 +89,7 @@ subs:
 | M9 | 图标：边牧扒墙（几何风格，`assets/` + `scripts/make-icon.py`），rsrc 内嵌 Windows exe | ✅ |
 | M10 | 引导页简化为说明（按 a 添加）+ 列表滚动跟随选中项（↑↓ N 项提示）+ 详情页服务器列宽溢出修复（延迟不再被挤出屏幕） | ✅ |
 | M11 | UI 美化五轮：R1 主页（选中行全宽 237 / 配额条+百分比 / 到期分色）· R2 详情（服务器列 30 不截端口 / 类型配色 / 分组合并 +N / 延迟数字分色）· R3 弹层面板化（bg 236 + 内边距 + 边框 238 / 帮助重排 / 确认框红▸ / 焦点标签）· R4 状态栏三段式 + 键帽式操作栏（窄屏按 chip 丢弃）· R5 打磨（类型列宽 10 / 文档） | ✅ |
+| M12 | 代理服务端：mixed-port 对外提供 HTTP CONNECT + SOCKS5，流量经订阅出口节点转发（internal/proxyd + internal/tunnel） | 🔨 |
 
 ## 五、快捷键
 
@@ -106,6 +107,49 @@ subs:
 | 主页 | ? | 帮助；q 退出 |
 | 详情 | ↑/↓ j/k | 浏览节点 |
 | 详情 | / | 按名称过滤 |
+| 详情 | Enter | 设为出口节点 |
 | 详情 | t / r | 延迟测试 / 刷新 |
 | 详情 | e / d | 编辑 / 删除；Esc 返回 |
 | 表单 | Tab | 切换字段；Enter 保存；Esc 取消 |
+
+## 六、代理服务端（M12）
+
+ClashDog 对外提供代理：**mixed-port** 监听，HTTP CONNECT / 绝对 URI 与 SOCKS5 共用一个端口
+（首字节嗅探：`0x05` → SOCKS5，其余 → HTTP），每条连接经选定**出口节点**转发。
+只需代理端口——不做系统代理、TUN、RESTful API。
+
+### 架构
+
+```text
+app 应用侧                     proxyd 服务端                 tunnel 出口拨号
+┌─────────────┐   浏览器/curl  ┌──────────────────┐         ┌──────────────────┐
+│ config.yaml │──► :7890 ────►│ 嗅探 → SOCKS5/HTTP│─ Dial ─►│ ss / trojan /    │
+│ proxyd:     │               │ 解析 target       │  (ctx,  │ vless / vmess /  │
+│  listen     │               │ 双向 relay        │   Proxy,│ hysteria2        │
+│  egress     │               │ 连接计数          │  target)│ (+ ws 传输)      │
+└─────────────┘               └──────────────────┘         └──────────────────┘
+```
+
+- `internal/proxyd` — 监听 / 首字节嗅探 / SOCKS5+HTTP 解析 / 双向 relay / 统计
+- `internal/tunnel` — 拨号器注册表 `Dial(ctx, Proxy, target)`；协议参数取自 `Proxy.Extra`
+  （YAML 路径全量保留，链接路径归一化提取）
+- `config.proxyd`：`listen`（如 `127.0.0.1:7890`，留空 = 关闭）、`egress`（节点名，留空 = 首个节点）
+- `app`：`StartProxyD/StopProxyD/applyProxyD`；`resolveEgress` 按名扫描缓存 profile
+- TUI：详情 `Enter` = 设为出口；`s` 面板 4 字段（抓取代理/默认间隔/代理监听/出口节点）；
+  状态栏右侧 `⛁ 抓取代理 · ⇄ 监听 → 出口 · 路径`
+
+### 线协议参考
+
+已考证线格式（SS 经典 SIP004 / SS2022 双端、地址序列化、SOCKS5）见 **`docs/PROTOCOL.md`**，
+其余协议随实现补入。
+
+### 协议支持矩阵（随实现更新）
+
+| 协议 | 参数 | 状态 |
+|---|---|---|
+| shadowsocks | AEAD（aes-128/256-gcm、chacha20-poly1305）+ 2022-blake3 | 🔨 |
+| trojan | tls + sha223 认证 | ⬜ |
+| vless | tcp/tls + uuid（+ flow） | ⬜ |
+| vmess | tcp/tls + AEAD | ⬜ |
+| hysteria2 | quic-go + obfs | ⬜ |
+| ws/grpc 传输、reality、UDP ASSOCIATE、组出口 | — | 规划 |
