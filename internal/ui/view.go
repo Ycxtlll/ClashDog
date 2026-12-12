@@ -143,9 +143,9 @@ func (m Model) renderHeader(w int) string {
 
 func (m Model) renderHome(w, bodyH int) string {
 	wide := w >= 104
-	nameW := w - 93
+	nameW := w - 94
 	if !wide {
-		nameW = w - 62
+		nameW = w - 63
 	}
 	if nameW < 10 {
 		nameW = 10
@@ -166,7 +166,7 @@ func (m Model) renderHome(w, bodyH int) string {
 		b.WriteString(dimStyle.Render(fmt.Sprintf("  ↑ %d 项", up)) + "\n")
 	}
 	for i := off; i < off+rows && i < n; i++ {
-		b.WriteString(m.homeRow(i, wide, nameW))
+		b.WriteString(m.homeRow(i, w, wide, nameW))
 		b.WriteString("\n")
 	}
 	if down > 0 {
@@ -179,7 +179,7 @@ func homeHeader(wide bool, nameW int) string {
 	cells := []string{
 		dimStyle.Render(padRight("名称", nameW)),
 		dimStyle.Render(padLeft("节点", 5)),
-		dimStyle.Render(padRight("配额", 22)),
+		dimStyle.Render(padRight("配额", 23)),
 	}
 	if wide {
 		cells = append(cells, dimStyle.Render(padLeft("已用", 15)))
@@ -195,7 +195,7 @@ func homeHeader(wide bool, nameW int) string {
 	return strings.Join(cells, " ")
 }
 
-func (m Model) homeRow(i int, wide bool, nameW int) string {
+func (m Model) homeRow(i, w int, wide bool, nameW int) string {
 	sv := m.subs[i]
 	sel := i == m.cursor
 	q := sv.State.Quota
@@ -228,15 +228,15 @@ func (m Model) homeRow(i int, wide bool, nameW int) string {
 
 	row := strings.Join(cells, " ")
 	if sel {
-		row = selStyle.Render(row)
+		row = selStyle.Render(padRight(row, w))
 	}
 	return row
 }
 
 func quotaBar(q clashparse.Quota) string {
-	const barW = 22
+	const barW = 18
 	if !q.Has || q.Total == 0 {
-		return dimStyle.Render(padRight("–", barW))
+		return dimStyle.Render(padRight("–", barW+5))
 	}
 	pct := q.Percent()
 	if pct > 100 {
@@ -250,7 +250,7 @@ func quotaBar(q clashparse.Quota) string {
 	} else if pct >= 60 {
 		st = barYellow
 	}
-	return st.Render(bar)
+	return st.Render(bar) + " " + st.Render(padLeft(fmt.Sprintf("%d%%", int(pct)), 4))
 }
 
 func expiresCell(q clashparse.Quota) string {
@@ -259,18 +259,15 @@ func expiresCell(q clashparse.Quota) string {
 		return dimStyle.Render(padRight("–", 18))
 	}
 	days := int(time.Until(t).Hours() / 24)
-	s := t.Format("2006-01-02")
-	st := dimStyle
+	date := dimStyle.Render(padRight(t.Format("2006-01-02"), 11))
 	if days < 0 {
-		s += " 已到期"
-		st = redStyle
-	} else {
-		s += fmt.Sprintf(" %d天", days)
-		if days <= 15 {
-			st = yellowStyle
-		}
+		return padRight(date+" "+redStyle.Render("已到期"), 18)
 	}
-	return st.Render(padRight(s, 18))
+	st := subtleStyle
+	if days <= 15 {
+		st = yellowStyle
+	}
+	return padRight(date+" "+st.Render(fmt.Sprintf("%d天", days)), 18)
 }
 
 func (m Model) lastCell(sv *SubView) string {
@@ -413,7 +410,7 @@ func (m Model) renderDetail(w, bodyH int) string {
 		cells = append(cells, latCell(p, latW))
 		row := strings.Join(cells, " ")
 		if sel {
-			row = selStyle.Render(row)
+			row = selStyle.Render(padRight(row, w))
 		}
 		b.WriteString(row)
 		b.WriteString("\n")

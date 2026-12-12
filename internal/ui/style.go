@@ -15,7 +15,7 @@ var (
 	greenStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	yellowStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
 	redStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	selStyle    = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	selStyle    = lipgloss.NewStyle().Background(lipgloss.Color("237"))
 
 	barGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("40"))
 	barYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
@@ -37,6 +37,8 @@ var (
 	barSepStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("239"))
 
 	statusMsgStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+
+	subtleStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
 func padRight(s string, w int) string {
