@@ -536,17 +536,19 @@ func (m Model) renderStatus(w int) string {
 	case statusErr:
 		st = redStyle
 	}
-	left := " " + st.Render(msg)
-	proxy := "直连"
+	left := " " + st.Render(truncate(msg, w-42))
+	proxyPart := dimStyle.Render("直连")
 	if m.app.Cfg.Proxy != "" {
-		proxy = m.app.Cfg.Proxy
+		proxyPart = yellowStyle.Render(truncate(m.app.Cfg.Proxy, 30))
 	}
-	right := dimStyle.Render("⛁ " + truncate(proxy, 30) + " · " + truncate(m.app.Path, 44))
+	right := dimStyle.Render("⛁ ") + proxyPart +
+		dimStyle.Render(" · "+truncate(m.app.Path, 40))
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 1 {
-		return left
+	line := left
+	if gap >= 1 {
+		line += strings.Repeat(" ", gap) + right
 	}
-	return left + strings.Repeat(" ", gap) + right
+	return statusStyle.Render(padRight(line, w))
 }
 
 // ---------------------------------------------------------------- action bar
@@ -576,11 +578,19 @@ func (m Model) renderActionBar(w int) string {
 			{"?", "帮助"}, {"q", "退出"},
 		}
 	}
+	// Keycap chips; drop chips that no longer fit so the bar never wraps.
 	parts := make([]string, 0, len(chips))
+	used := 1
 	for _, c := range chips {
-		parts = append(parts, barKeyStyle.Render(c.key)+" "+barLabelStyle.Render(c.label))
+		chunk := barKeyStyle.Render(" "+c.key+" ") + " " + barLabelStyle.Render(c.label)
+		cw := lipgloss.Width(chunk) + 1
+		if used+cw > w {
+			break
+		}
+		parts = append(parts, chunk)
+		used += cw
 	}
-	line := " " + strings.Join(parts, barSepStyle.Render("  "))
+	line := " " + strings.Join(parts, " ")
 	if lw := lipgloss.Width(line); lw < w {
 		line += strings.Repeat(" ", w-lw)
 	}

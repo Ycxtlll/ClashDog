@@ -40,10 +40,11 @@ var (
 
 	ruleStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
 
-	barStyle      = lipgloss.NewStyle().Background(lipgloss.Color("236"))
-	barKeyStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("213"))
+	barStyle    = lipgloss.NewStyle().Background(lipgloss.Color("236"))
+	barKeyStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("213")).
+			Background(lipgloss.Color("238")).Padding(0, 1, 0, 1)
 	barLabelStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	barSepStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("239"))
+	statusStyle   = lipgloss.NewStyle().Background(lipgloss.Color("235"))
 
 	statusMsgStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 
