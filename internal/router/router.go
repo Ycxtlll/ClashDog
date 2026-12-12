@@ -132,10 +132,12 @@ func ParseRules(lines []string) []Rule {
 }
 
 func policyVerdict(policy string) Verdict {
-	switch strings.ToUpper(policy) {
-	case "DIRECT":
+	up := strings.ToUpper(policy)
+	switch {
+	case strings.Contains(up, "DIRECT") || strings.Contains(policy, "直连"):
 		return VerdictDirect
-	case "REJECT":
+	case strings.Contains(up, "REJECT") || strings.Contains(policy, "拒绝") ||
+		strings.Contains(policy, "拦截") || strings.Contains(policy, "广告"):
 		return VerdictReject
 	default: // PROXY, GLOBAL, group or node names
 		return VerdictProxy

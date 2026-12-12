@@ -99,6 +99,23 @@ func TestRuleKeywordAndCase(t *testing.T) {
 	}
 }
 
+func TestPolicyGroupNames(t *testing.T) {
+	r := New(ModeRule, ParseRules([]string{
+		"DOMAIN-SUFFIX,local,🎯 本地直连",
+		"DOMAIN-KEYWORD,ads,广告拦截",
+		"DOMAIN,cdn.example.com,♻️ 自动选择",
+	}), nil)
+	if got := r.Decide("nas.local:80"); got != VerdictDirect {
+		t.Fatalf("本地直连 group = %v", got)
+	}
+	if got := r.Decide("ads.example.com:443"); got != VerdictReject {
+		t.Fatalf("广告拦截 group = %v", got)
+	}
+	if got := r.Decide("cdn.example.com:443"); got != VerdictProxy {
+		t.Fatalf("auto-select group = %v", got)
+	}
+}
+
 func TestDialDispatches(t *testing.T) {
 	eg := &fakeDialer{}
 	r := New(ModeGlobal, nil, eg)
