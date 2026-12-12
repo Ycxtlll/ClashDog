@@ -136,7 +136,82 @@ chacha20poly1305.NewX、24B packet nonce（sessionId+packetId+counter）、滑�
 
 ## 5. Trojan / VLESS / VMESS / Hysteria2
 
-随 tunnel 实现逐protocol 考证补全（对照 sing-box `protocol/*`、v2ray-core v5 `proxy/*`）。
+### 5.0 canonical Extra 键（clashparse 归一化输出，tunnel 消费的唯一键名）
+
+| 协议 | 键 | 说明 |
+|---|---|---|
+| ss | `cipher` `password` `plugin` `plugin-opts` | `cipher` 含 2022-blake3-* 时即 2022；`password` 为明文密码，2022 为 base64(psk) 原样 |
+| trojan | `password` `sni` `skip-cert-verify` `fingerprint` `alpn` `network` `host` `path` `service-name` | TLS 固定开启 |
+| vless | `uuid` `flow` `encryption` `sni` `skip-cert-verify` `fingerprint` `pbk` `sid` `alpn` `network` `host` `path` `service-name` | reality：`pbk`+`sid`+`security=reality`（link）/ `reality-opts`（YAML） |
+| vmess | `uuid` `alterId` `cipher` `scy` `sni` `alpn` `obfs` `obfs-password` `fingerprint` `network` `host` `path` `service-name` | `cipher`/`scy` 为加密方式（auto 常见）；`alterId` 数字 |
+| hysteria2 | `password` `sni` `skip-cert-verify` `alpn` `obfs` `obfs-password` | QUIC；`obfs=salamander` |
+
+**YAML 键别名**（`extraKeyAlias`，canonical 键已存在时保留原生键）：
+
+```text
+client-fingerprint, fp        → fingerprint
+servername                    → sni
+serviceName, grpc-service-name→ service-name
+alter-id                      → alterId
+public-key                    → pbk
+short-id                      → sid
+ws-path                       → path
+ws-opts.path                  → path
+ws-opts.headers.Host          → host
+```
+
+**link 归一化要点**：scheme 别名 `shadowsocks→ss`、`hy2→hysteria2`；查询串保留（此前被剥掉导致 sni 等丢失）；
+ss 用户信息 SIP002 `b64(method:password)` 或明文 `method:password`（密码可含 `:`），legacy SIP001 整包 b64；
+trojan/vless/hy2 的 userinfo 为 password/uuid（`linkUserinfo` 解码）；`allowInsecure`/`insecure`/`skip-cert-verify`
+统一为 `skip-cert-verify`（裸 flag 视为真）；`encryption=none` 丢弃；hy2 路径含 `insecure` 亦视为跳过校验。
+
+### 5.1 Trojan
+
+```text
+TLS(目标域名) 之上：
+[56B hex(sha224(password))][CRLF]
+[addr §0][CRLF]
+[双向原始数据]
+```
+
+- 认证失败：服务端关闭连接（无错误帧）
+- 参数：`password` `sni` `skip-cert-verify` `fingerprint`（uTLS）`network=ws|grpc`（后置）
+
+### 5.2 VLESS
+
+```text
+(可选 TLS/Reality) 之上：
+[1B version=1][16B uuid][1B addonLen=0][1B command=1 CONNECT][2B port BE][1B atyp][addr][双向原始数据]
+```
+
+- 响应：[1B version][1B addonLen][addons][双向数据]（addonLen=0 常见）
+- Reality：ClientHello 用 `pbk`(X25519 公钥) 伪装 + `sid`；遇实现细节再补
+- flow=xtls-rprx-vision 需要 Vision 层——**MVP 不实现 Vision**（无 flow 时才是裸 VLESS）
+
+### 5.3 VMess（AEAD）
+
+```text
+[16B AES-128-CFB 加密的 auth(123B 结构) + 4B FNV1a 校验]
+[16B AES-128-CFB 加密的 [1B 响应认证信息长度][2B option][2B paddingLen][1B CMD][2B port][1B atyp][addr][数据]]
+…
+```
+
+- 请求 auth 结构 123B：timestamp(8) uuid(16) 内存快照(16) 版本(1) 请求体密钥(16) 响应密钥(16) 保留(…)
+- 响应：`[1B 响应认证信息长度][1B option=1][1B paddingLen][1B 响应密钥标识][2B 状态码][1B 保留]`
+  ——**必须校验**，不匹配即视为被窥探
+- 加密：`cipher=scy` 指定（auto 对 TCP 实际为 none/`zero`），body 加密后每 chunk 加 2B 长度（AEAD 模式下无 chunk 加密）
+- 来源：v2ray-core `proxy/vmess/…`（`encoding/auth.go`、`outbound.go`、`inbound.go`）——实现时逐条对照
+
+### 5.4 Hysteria2
+
+```text
+QUIC 连接 → 双向流（每连接一条控制流+数据流）
+流内：hysteria2 协议帧（含 UDP 会话/QUIC 拥塞/带宽协商）……
+```
+
+- QUIC 依赖 `quic-go`；拥塞控制 BBR 由 quic-go 提供
+- 帧定界：hysteria2 `server.go` 的 `Conn`/`ClientConn` 帧格式——**最大件，最后实现**
+
 参数键名以 clashparse 归一化后的 `Proxy.Extra` 为准（见 `docs/PLAN.md` 第六节）。
 
 ## 附：考证副本
