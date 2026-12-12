@@ -4,23 +4,38 @@
       <stop offset="0" stop-color="#2563eb"/>
       <stop offset="1" stop-color="#7c3aed"/>
     </linearGradient>
+    <clipPath id="round"><rect width="512" height="512" rx="112.5"/></clipPath>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112.5" fill="url(#bg)"/>
+  <g fill="#1e1b4b">
+    <polygon points="153.0,119.5 139.0,211.5 218.0,168.0"/>
+    <polygon points="359.0,119.5 373.0,211.5 294.0,168.0"/>
+  </g>
   <g fill="#f8fafc">
-    <polygon points="157.5,135.0 117.5,245.0 222.5,215.0"/>
-    <polygon points="354.5,135.0 394.5,245.0 289.5,215.0"/>
-    <circle cx="256" cy="240" r="100"/>
-    <ellipse cx="256" cy="280" rx="95" ry="125"/>
+    <ellipse cx="256.0" cy="252.5" rx="100.0" ry="117.5"/>
+  </g>
+  <g stroke="#403a8c" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <path d="M 157.0 136.2 L 169.0 176.5" stroke="#403a8c" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M 355.0 136.2 L 343.0 176.5" stroke="#403a8c" stroke-width="3.5" stroke-linecap="round"/>
   </g>
   <g fill="#1e1b4b">
-    <polygon points="160.8,159.0 135.8,227.2 201.0,208.8"/>
-    <polygon points="351.2,159.0 376.2,227.2 311.0,208.8"/>
-    <circle cx="216" cy="248" r="14"/>
-    <circle cx="296" cy="248" r="14"/>
-    <polygon points="238.0,287.0 274.0,287.0 256.0,313.0"/>
-    <path d="M 256.0 310.0 V 327.5" stroke="#1e1b4b" stroke-width="5.0" stroke-linecap="round"/>
-    <path d="M 236.8 330.1 A 20.5 15.0 0 0 0 275.2 330.1" fill="none" stroke="#1e1b4b" stroke-width="5.0" stroke-linecap="round"/>
+    <ellipse cx="200.0" cy="222.5" rx="35.0" ry="57.5"/>
+    <ellipse cx="312.0" cy="222.5" rx="35.0" ry="57.5"/>
+    <polygon points="238.0,295.0 274.0,295.0 256.0,321.0"/>
   </g>
-  <polygon points="388.4,277.9 325.5,387.0 365.2,387.0 350.1,466.0 424.0,349.3 380.2,349.3 399.4,277.9" fill="#171438"/>
-  <polygon points="386.9,287.5 331.7,383.2 366.5,383.2 353.3,452.5 418.1,350.2 379.7,350.2 396.5,287.5" fill="#fbbf24"/>
+  <g fill="#fbbf24">
+    <circle cx="203.0" cy="233.8" r="11.5"/>
+    <circle cx="309.0" cy="233.8" r="11.5"/>
+  </g>
+  <g stroke="#1e1b4b" stroke-width="4.5" stroke-linecap="round" fill="none">
+    <path d="M 256.0 319.0 L 256.0 329.0" stroke="#1e1b4b" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M 245.5 324.5 A 13.0 9.0 0 0 0 266.5 324.5"/>
+  </g>
+  <g clip-path="url(#round)">
+    <rect y="345.0" width="512" height="167.0" fill="#262057"/>
+    <rect y="345.0" width="512" height="15.0" fill="#342d73"/>
+  </g>
+  <rect x="190.5" y="326.5" width="45.0" height="89.0" rx="21.0" fill="#f8fafc" stroke="#1e1b4b" stroke-width="4.0"/>
+  <rect x="276.5" y="326.5" width="45.0" height="89.0" rx="21.0" fill="#f8fafc" stroke="#1e1b4b" stroke-width="4.0"/>
+  <path d="M 205.5 394.0 L 205.5 413.0" stroke="#1e1b4b" stroke-width="3.0" stroke-linecap="round"/><path d="M 220.5 394.0 L 220.5 413.0" stroke="#1e1b4b" stroke-width="3.0" stroke-linecap="round"/><path d="M 291.5 394.0 L 291.5 413.0" stroke="#1e1b4b" stroke-width="3.0" stroke-linecap="round"/><path d="M 306.5 394.0 L 306.5 413.0" stroke="#1e1b4b" stroke-width="3.0" stroke-linecap="round"/>
 </svg>

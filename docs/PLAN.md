@@ -86,7 +86,7 @@ subs:
 | M6 | main.go 接线（TUI + refresh/test 无头命令）、测试、构建、README | ✅ |
 | M7 | 全中文界面 | ✅ |
 | M8 | 全屏布局 + 底部操作栏 + 首次启动引导导入 + 按键精简（仅主键盘区域） | ✅ |
-| M9 | 图标：几何柴犬 + 闪电（`assets/` + `scripts/make-icon.py`），rsrc 内嵌 Windows exe | ✅ |
+| M9 | 图标：边牧扒墙（几何风格，`assets/` + `scripts/make-icon.py`），rsrc 内嵌 Windows exe | ✅ |
 
 ## 五、快捷键
 
