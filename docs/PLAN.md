@@ -23,6 +23,7 @@ HTTP/HTTPS/SOCKS5 代理。
 - ✅ 定时自动刷新：后台调度器 + 状态栏下次刷新倒计时
 - ✅ 节点列表 + 延迟测试（TCP/TLS 探测，并发）
 - ✅ 全局代理设置：`http://`、`https://`、`socks5://`（用于拉取订阅等出站）
+- ✅ 对外代理服务：mixed-port（SOCKS5 + HTTP 同端口）经出口节点转发（ss/trojan/vless）
 - ❌ 全局/系统代理开关（不需要）
 - ❌ Clash RESTful API 集成、切节点（第一版不需要）
 
@@ -89,7 +90,8 @@ subs:
 | M9 | 图标：边牧扒墙（几何风格，`assets/` + `scripts/make-icon.py`），rsrc 内嵌 Windows exe | ✅ |
 | M10 | 引导页简化为说明（按 a 添加）+ 列表滚动跟随选中项（↑↓ N 项提示）+ 详情页服务器列宽溢出修复（延迟不再被挤出屏幕） | ✅ |
 | M11 | UI 美化五轮：R1 主页（选中行全宽 237 / 配额条+百分比 / 到期分色）· R2 详情（服务器列 30 不截端口 / 类型配色 / 分组合并 +N / 延迟数字分色）· R3 弹层面板化（bg 236 + 内边距 + 边框 238 / 帮助重排 / 确认框红▸ / 焦点标签）· R4 状态栏三段式 + 键帽式操作栏（窄屏按 chip 丢弃）· R5 打磨（类型列宽 10 / 文档） | ✅ |
-| M12 | 代理服务端：mixed-port 对外提供 HTTP CONNECT + SOCKS5，流量经订阅出口节点转发（internal/proxyd + internal/tunnel） | 🔨 |
+| M12 | 代理服务端首版：mixed-port 对外 HTTP CONNECT + SOCKS5，经订阅出口节点转发（ss 经典/2022、trojan、vless 已落地；config/app/TUI 接线） | ✅ |
+| M13 | 出口补齐：vmess AEAD、hysteria2（QUIC）、ws/grpc 传输、reality、UDP ASSOCIATE、按 URL 分流 | ⬜ |
 
 ## 五、快捷键
 
@@ -134,7 +136,7 @@ app 应用侧                     proxyd 服务端                 tunnel 出口
 - `internal/tunnel` — 拨号器注册表 `Dial(ctx, Proxy, target)`；协议参数取自 `Proxy.Extra`
   （YAML 路径全量保留，链接路径归一化提取）
 - `config.proxyd`：`listen`（如 `127.0.0.1:7890`，留空 = 关闭）、`egress`（节点名，留空 = 首个节点）
-- `app`：`StartProxyD/StopProxyD/applyProxyD`；`resolveEgress` 按名扫描缓存 profile
+- `app`：`StartProxyD/StopProxyD`；`ResolveEgress` 按名扫描缓存 profile（拨号时解析）
 - TUI：详情 `Enter` = 设为出口；`s` 面板 4 字段（抓取代理/默认间隔/代理监听/出口节点）；
   状态栏右侧 `⛁ 抓取代理 · ⇄ 监听 → 出口 · 路径`
 
@@ -147,9 +149,9 @@ app 应用侧                     proxyd 服务端                 tunnel 出口
 
 | 协议 | 参数 | 状态 |
 |---|---|---|
-| shadowsocks | AEAD（aes-128/256-gcm、chacha20-poly1305）+ 2022-blake3 | 🔨 |
-| trojan | tls + sha223 认证 | ⬜ |
-| vless | tcp/tls + uuid（+ flow） | ⬜ |
-| vmess | tcp/tls + AEAD | ⬜ |
+| shadowsocks | AEAD（aes-128/256-gcm、chacha20-poly1305）+ 2022-blake3（aes-128/256、chacha20） | ✅ TCP |
+| trojan | tls + sha224 认证（password） | ✅ TCP |
+| vless | tcp / tls + uuid（无 Vision/flow，见 PROTOCOL.md §5.2） | ✅ TCP |
+| vmess | tcp/tls + AEAD | 🔨 下一里程碑 |
 | hysteria2 | quic-go + obfs | ⬜ |
 | ws/grpc 传输、reality、UDP ASSOCIATE、组出口 | — | 规划 |
