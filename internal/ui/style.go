@@ -34,7 +34,9 @@ var (
 
 	boxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("240"))
+			BorderForeground(lipgloss.Color("238")).
+			Padding(0, 2, 1, 2).
+			Background(lipgloss.Color("236"))
 
 	ruleStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
 

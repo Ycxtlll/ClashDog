@@ -124,14 +124,14 @@ func TestDetailView(t *testing.T) {
 func TestHelpView(t *testing.T) {
 	m := newTestModel(t)
 	m.view = viewHelp
-	assertContains(t, m.View(), "按键说明", "主页", "详情", "表单", "首次启动", "任意键关闭")
+	assertContains(t, m.View(), "按键说明", "主页", "详情", "表单", "延迟测试", "任意键关闭")
 }
 
 func TestConfirmView(t *testing.T) {
 	m := newTestModel(t)
 	m.view = viewConfirmDelete
 	m.pendingDel = 0
-	assertContains(t, m.View(), "删除订阅？", "机场A", "y  删除")
+	assertContains(t, m.View(), "删除订阅", "机场A", " 删除", " 取消")
 }
 
 func TestProxyView(t *testing.T) {

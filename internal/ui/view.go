@@ -488,15 +488,15 @@ func latCell(p clashparse.Proxy, w int) string {
 func (m Model) renderOnboarding(w, bodyH int) string {
 	lines := []string{
 		"",
-		titleStyle.Render("  🐕  欢迎使用 ClashDog"),
+		titleStyle.Render("🐕  欢迎使用 ClashDog"),
 		"",
-		"  轻量级 Clash 订阅管理器 —— 导入机场订阅地址，自动解析",
-		"  节点列表、流量配额与到期时间，并按间隔定时刷新。",
+		"轻量级 Clash 订阅管理器 —— 导入机场订阅地址，自动解析",
+		"节点列表、流量配额与到期时间，并按间隔定时刷新。",
 		"",
-		"  按 " + boldStyle.Render("a") + " 添加第一个订阅地址。",
+		"按 " + boldStyle.Render("a") + " 添加第一个订阅地址。",
 		"",
-		dimStyle.Render("  支持 Clash YAML / base64 / 节点链接格式；"),
-		dimStyle.Render("  导入后可随时改名、调整间隔或删除。"),
+		dimStyle.Render("支持 Clash YAML / base64 / 节点链接格式；"),
+		dimStyle.Render("导入后可随时改名、调整间隔或删除。"),
 	}
 	box := boxStyle.Render(strings.Join(lines, "\n"))
 	ol := strings.Split(box, "\n")
@@ -594,29 +594,33 @@ func (m Model) renderHelp() string {
 		titleStyle.Render("🐕 ClashDog — 按键说明"),
 		"",
 		boldStyle.Render("主页"),
-		"  ↑/↓ j/k         选择订阅",
-		"  Enter           打开节点详情",
-		"  r / R           刷新当前 / 全部",
-		"  a / e / d       添加 / 编辑 / 删除订阅",
-		"  s               代理与默认间隔",
-		"  ?               本帮助        q 退出",
+		helpRow("↑/↓ j/k", "选择订阅"),
+		helpRow("Enter", "打开节点详情"),
+		helpRow("r / R", "刷新当前 / 全部"),
+		helpRow("a / e / d", "添加 / 编辑 / 删除订阅"),
+		helpRow("s", "代理与默认间隔"),
+		helpRow("?", "本帮助"),
+		helpRow("q", "退出"),
 		"",
 		boldStyle.Render("详情"),
-		"  ↑/↓ j/k         移动",
-		"  /               按名称过滤节点",
-		"  t               延迟测试（TCP/TLS 探测）",
-		"  r               刷新            esc 返回",
+		helpRow("↑/↓ j/k", "移动"),
+		helpRow("/", "按名称过滤节点"),
+		helpRow("t", "延迟测试（TCP/TLS 探测）"),
+		helpRow("r", "刷新"),
+		helpRow("esc", "返回"),
 		"",
 		boldStyle.Render("表单"),
-		"  Tab             切换字段",
-		"  Enter           保存        Esc 取消",
+		helpRow("Tab", "切换字段"),
+		helpRow("Enter", "保存"),
+		helpRow("Esc", "取消"),
 		"",
-		boldStyle.Render("首次启动"),
-		"  按 a 添加订阅地址",
-		"",
-		dimStyle.Render("（任意键关闭）"),
+		dimStyle.Render("任意键关闭"),
 	}
 	return boxStyle.Render(strings.Join(content, "\n"))
+}
+
+func helpRow(k, desc string) string {
+	return "  " + boldStyle.Render(padRight(k, 11)) + dimStyle.Render(desc)
 }
 
 func (m Model) renderConfirm() string {
@@ -625,11 +629,12 @@ func (m Model) renderConfirm() string {
 		name = m.subs[m.pendingDel].Sub.Name
 	}
 	content := []string{
-		boldStyle.Render("删除订阅？"),
+		titleStyle.Render("删除订阅"),
 		"",
-		"  ▸ " + boldStyle.Render(name),
+		redStyle.Render("▸ ") + boldStyle.Render(name),
 		"",
-		dimStyle.Render("y  删除        n / Esc  取消"),
+		boldStyle.Render("y") + dimStyle.Render(" 删除") +
+			"        " + boldStyle.Render("n / Esc") + dimStyle.Render(" 取消"),
 	}
 	return boxStyle.Render(strings.Join(content, "\n"))
 }
@@ -643,11 +648,18 @@ func (m Model) renderProxySettings() string {
 	}
 	m.proxyIn.Prompt = proxyPrompt
 	m.intervalIn.Prompt = intervalPrompt
+	proxyLbl := dimStyle.Render(padRight("代理", 12))
+	intervalLbl := dimStyle.Render(padRight("默认间隔", 12))
+	if m.proxyFocus == 0 {
+		proxyLbl = cyanStyle.Render(padRight("代理", 12))
+	} else {
+		intervalLbl = cyanStyle.Render(padRight("默认间隔", 12))
+	}
 	content := []string{
 		titleStyle.Render("代理与默认设置"),
 		"",
-		padRight("代理", 16) + m.proxyIn.View(),
-		padRight("默认间隔", 16) + m.intervalIn.View(),
+		proxyLbl + m.proxyIn.View(),
+		intervalLbl + m.intervalIn.View(),
 		"",
 		dimStyle.Render("http://主机:端口 · socks5://主机:端口 · 留空 = 直连"),
 		dimStyle.Render("Tab 切换 · Enter 保存 · Esc 取消"),
@@ -666,9 +678,9 @@ func (m Model) renderForm() string {
 		"",
 	}
 	for i, f := range m.form.fields {
-		label := padRight(labels[i], 11)
-		if m.form.editing && i == 0 {
-			label = dimStyle.Render(label)
+		label := dimStyle.Render(padRight(labels[i], 12))
+		if i == m.form.focus && !(m.form.editing && i == 0) {
+			label = cyanStyle.Render(padRight(labels[i], 12))
 		}
 		content = append(content, label+f.View())
 	}
